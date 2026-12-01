@@ -69,6 +69,7 @@ final class NativeSession implements AutoCloseable {
     private boolean presenceRequested;
     private volatile boolean closed;
     private Surface surface;
+    private RtcClient rtc;
     private volatile AudioPlayer audio;
     private final SessionDocuments documents;
     private boolean sendingFile;
@@ -188,6 +189,23 @@ final class NativeSession implements AutoCloseable {
         if (!nConnect(handle, deviceId, remote, password, expectedKey, savedCredential)) fail(L10n.tr("无法发起远程连接"));
         password = "";
     }
+    // Screen picture and desktop audio come from Volcengine RTC; the MiniRTC
+    // peer above only carries signaling, input, clipboard and file transfer.
+    private void startRtc() {
+        if (rtc != null || closed) return;
+        RtcClient client = new RtcClient(context, remote.split("@", 2)[0], new RtcClient.Callbacks() {
+            @Override public void videoSize(int width, int height) {
+                ui(() -> listener.videoSize(width, height));
+            }
+            @Override public void joined() { }
+            @Override public void failed(String reason) {
+                ui(() -> listener.controlFeedback(L10n.tr("画面通道暂时不可用，控制功能不受影响")));
+            }
+        });
+        if (!client.applicable()) return;
+        rtc = client;
+        client.start(surface);
+    }
     // Called on arbitrary native callback threads; borrowed payloads were copied by JNI.
     @SuppressWarnings("unused") private void onNativeEvent(int type, byte[] bytes) {
         execute(() -> {
@@ -237,6 +255,7 @@ final class NativeSession implements AutoCloseable {
                         nReady(handle,resolutionStore.load(host,port,remote).toString().getBytes(StandardCharsets.UTF_8));
                         audio = new AudioPlayer();
                         nControl(handle, 2, 1);
+                        startRtc();
                         ui(() -> { listener.connected(); if(!closed){statisticsTick.run();fileTick.run();} });
                     } else if (status == 0 || status == 2) ui(() -> listener.status(L10n.tr("正在建立安全连接…")));
                     else if (status == 6) ui(() -> { listener.passwordRejected(); close(); });
@@ -326,7 +345,14 @@ final class NativeSession implements AutoCloseable {
             }catch(org.json.JSONException ignored){ }
         });
     }
-    void surface(Surface value) { execute(() -> { surface = value; if (handle != 0) nSurface(handle, value); }); }
+    void surface(Surface value) {
+        execute(() -> {
+            surface = value;
+            if (handle != 0) nSurface(handle, value);
+            RtcClient client = rtc;
+            if (client != null) client.setSurface(value);
+        });
+    }
     void pointer(float x, float y, int flag, int wheel) { execute(() -> { if (connected) nPointer(handle, x, y, flag, wheel); }); }
     void pointerRelative(int flag, float dx, float dy, int wheel) {
         execute(() -> {
@@ -375,12 +401,16 @@ final class NativeSession implements AutoCloseable {
     void control(int type, int value) {
         AudioPlayer player = audio;
         if (type == 2 && player != null) player.setEnabled(value != 0);
+        RtcClient client = rtc;
+        if (type == 2 && client != null) client.setMuted(value == 0);
         execute(() -> {
             if (!connected) return;
             nControl(handle, type, value);
             if (type == 4) {
                 touchDisplay = value;
                 networkStatistics.resetVideo();
+                RtcClient current = rtc;
+                if (current != null) current.selectDisplay(value);
             }
         });
     }
@@ -428,6 +458,9 @@ final class NativeSession implements AutoCloseable {
         closed = true; main.removeCallbacks(timeout);main.removeCallbacks(statisticsTick);main.removeCallbacks(fileTick);
         RTC.execute(() -> {
             main.removeCallbacks(timeout);
+            RtcClient client = rtc;
+            rtc = null;
+            if (client != null) client.stop();
             if (audio != null) { audio.close(); audio = null; }
             password = "";
             if (handle != 0) { nDestroy(handle); handle = 0; }

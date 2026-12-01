@@ -21,24 +21,29 @@ def verify_package_version(badging, version_name, version_code):
 def verify(path):
     with zipfile.ZipFile(path) as archive, open(path, 'rb') as raw:
         libraries = [i for i in archive.infolist() if i.filename.endswith('.so')]
-        if [i.filename for i in libraries] != ['lib/arm64-v8a/libcrossdesk_android.so']:
-            raise ValueError('APK must contain exactly the arm64 native controller library')
-        library = libraries[0]
-        data = archive.read(library)
-        if data[:6] != b'\x7fELF\x02\x01' or struct.unpack_from('<H', data, 18)[0] != 183:
-            raise ValueError('Native library is not little-endian ELF64 AArch64')
-        offset = struct.unpack_from('<Q', data, 32)[0]
-        size, count = struct.unpack_from('<HH', data, 54)
-        segments = [struct.unpack_from('<IIQQQQQQ', data, offset + i * size) for i in range(count)]
-        loads = [s for s in segments if s[0] == 1]
-        if not loads or any(s[7] < 16384 or (s[2] - s[3]) % 16384 for s in loads):
-            raise ValueError('ELF PT_LOAD segments must be aligned to at least 16 KB')
-        if library.compress_type != zipfile.ZIP_STORED:
-            raise ValueError('Native library must be stored uncompressed')
-        raw.seek(library.header_offset + 26)
-        name, extra = struct.unpack('<HH', raw.read(4))
-        if (library.header_offset + 30 + name + extra) % 16384:
-            raise ValueError('APK native library entry is not 16 KB aligned')
+        names = {i.filename for i in libraries}
+        if 'lib/arm64-v8a/libcrossdesk_android.so' not in names:
+            raise ValueError('APK is missing the arm64 native controller library')
+        # Volcengine RTC ships its own runtime beside the controller; every
+        # library must be arm64 and loadable on 16 KB page devices.
+        for library in libraries:
+            if not library.filename.startswith('lib/arm64-v8a/'):
+                raise ValueError(f'Unexpected native library ABI: {library.filename}')
+            data = archive.read(library)
+            if data[:6] != b'\x7fELF\x02\x01' or struct.unpack_from('<H', data, 18)[0] != 183:
+                raise ValueError(f'{library.filename} is not little-endian ELF64 AArch64')
+            offset = struct.unpack_from('<Q', data, 32)[0]
+            size, count = struct.unpack_from('<HH', data, 54)
+            segments = [struct.unpack_from('<IIQQQQQQ', data, offset + i * size) for i in range(count)]
+            loads = [s for s in segments if s[0] == 1]
+            if not loads or any(s[7] < 16384 or (s[2] - s[3]) % 16384 for s in loads):
+                raise ValueError(f'{library.filename} ELF PT_LOAD segments must be aligned to at least 16 KB')
+            if library.compress_type != zipfile.ZIP_STORED:
+                raise ValueError(f'{library.filename} must be stored uncompressed')
+            raw.seek(library.header_offset + 26)
+            name, extra = struct.unpack('<HH', raw.read(4))
+            if (library.header_offset + 30 + name + extra) % 16384:
+                raise ValueError(f'{library.filename} entry is not 16 KB aligned')
         if archive.read('assets/PRIVACY.md') != (Path(__file__).resolve().parents[3] / 'PRIVACY.md').read_bytes():
             raise ValueError('Missing or outdated bundled privacy policy')
         source = json.loads(archive.read('assets/SourceMetadata.json'))

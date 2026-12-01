@@ -6,4 +6,10 @@
             <certificates src="user" />
         </trust-anchors>
     </base-config>
+    <!-- The bundled RTC token service answers over plain HTTP; it hands out a
+         short-lived room token and no user credential. Media itself is
+         negotiated by Volcengine and encrypted end to end. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">47.87.64.220</domain>
+    </domain-config>
 </network-security-config>

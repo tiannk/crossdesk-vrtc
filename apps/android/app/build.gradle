@@ -17,7 +17,10 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    sourceSets.main.jniLibs.srcDirs = [layout.buildDirectory.dir('native')]
+    // Volcengine RTC ships as a local AAR plus its own shared libraries, both
+    // placed by apps/android/scripts/fetch_rtc_sdk.py.
+    sourceSets.main.jniLibs.srcDirs = [layout.buildDirectory.dir('native'),
+                                       layout.buildDirectory.dir('rtcsdk')]
     sourceSets.main.assets.srcDirs += [layout.buildDirectory.dir('generated/notices')]
     sourceSets.androidTest.java.srcDirs = ['../test/android/java']
     sourceSets.androidTest.assets.srcDirs = ['../test/android/assets']
@@ -26,9 +29,16 @@ android {
 }
 
 dependencies {
+    implementation files('libs/VolcEngineRTC-lite.aar')
     androidTestImplementation 'androidx.test:runner:1.7.0'
     androidTestImplementation 'androidx.test.ext:junit:1.3.0'
 }
+
+tasks.register('fetchRtcSdk', Exec) {
+    workingDir rootProject.projectDir
+    commandLine 'python3', '-B', 'scripts/fetch_rtc_sdk.py'
+}
+tasks.named('preBuild').configure { dependsOn 'fetchRtcSdk' }
 
 tasks.register('buildMiniRtc', Exec) {
     workingDir rootProject.projectDir

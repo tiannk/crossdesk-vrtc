@@ -1,5 +1,7 @@
 .gradle/
 .native/
+.rtc-sdk/
+app/libs/*.aar
 .idea/
 **/build/
 local.properties

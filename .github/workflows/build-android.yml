@@ -211,6 +211,17 @@ jobs:
                   stream.write(f"ANDROID_VERSION_NAME={name[1]}\nANDROID_VERSION_CODE={code[1]}\n"
                                f"ANDROID_ARTIFACT_VERSION={tag.removeprefix('android-')}\n")
 
+      # Screen picture and desktop audio travel through Volcengine RTC instead
+      # of the MiniRTC peer, so the app needs that SDK's AAR and arm64 runtime.
+      - name: Cache Volcengine RTC SDK
+        uses: actions/cache@v5
+        with:
+          path: apps/android/.rtc-sdk
+          key: volcengine-rtc-android-3.60.108.100
+
+      - name: Fetch Volcengine RTC SDK
+        run: python3 -B apps/android/scripts/fetch_rtc_sdk.py
+
       - name: Build APKs
         working-directory: apps/android
         run: |
