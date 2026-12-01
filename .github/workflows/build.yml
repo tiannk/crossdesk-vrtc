@@ -696,7 +696,17 @@ jobs:
 
   release:
     name: Publish Release
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Android release signing needs repository keystore secrets. Without them
+    # the signing job is skipped or fails, and the release still ships the
+    # debug-signed APK, which installs directly on any device.
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') && !cancelled()
+      && needs.prepare-version.result == 'success'
+      && needs.build-linux.result == 'success'
+      && needs.build-macos.result == 'success'
+      && needs.build-ios.result == 'success'
+      && needs.build-android.result == 'success'
+      && needs.build-windows-x64.result == 'success'
     needs: [prepare-version, build-linux, build-macos, build-ios, build-android, sign-android, build-windows-x64]
     runs-on: ubuntu-latest
     concurrency:
@@ -755,7 +765,16 @@ jobs:
             done
           done
           cp artifacts/crossdesk-ios-arm64-unsigned-${{ needs.build-ios.outputs.version }}/* release/crossdesk-ios-arm64-unsigned-${{ needs.build-ios.outputs.version }}.zip
-          cp artifacts/crossdesk-android-arm64-${{ needs.build-android.outputs.version }}/*.apk release/crossdesk-android-arm64-${{ needs.build-android.outputs.version }}.apk
+          ANDROID_VERSION="${{ needs.build-android.outputs.version }}"
+          if [ -d "artifacts/crossdesk-android-arm64-${ANDROID_VERSION}" ]; then
+            cp "artifacts/crossdesk-android-arm64-${ANDROID_VERSION}/crossdesk-android-arm64-${ANDROID_VERSION}.apk" \
+              "release/crossdesk-android-arm64-${ANDROID_VERSION}.apk"
+          else
+            # No release keystore configured: ship the CI-signed debug APK so
+            # the download installs without any signing step.
+            cp artifacts/crossdesk-android-arm64-debug-${ANDROID_VERSION}/*.apk \
+              "release/crossdesk-android-arm64-${ANDROID_VERSION}.apk"
+          fi
           cp artifacts/crossdesk-win-x64-${{ needs.prepare-version.outputs.version }}/* release/crossdesk-win-x64-${{ needs.prepare-version.outputs.version }}.exe
           cp artifacts/crossdesk-win-x64-portable-${{ needs.prepare-version.outputs.version }}/* release/crossdesk-win-x64-portable-${{ needs.prepare-version.outputs.version }}.zip
 
