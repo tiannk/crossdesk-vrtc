@@ -41,6 +41,9 @@ env:
   XMAKE_MIN_VERSION: "3.1.1"
   CROSSDESK_UPDATE_PUBLIC_KEY: ${{ vars.CROSSDESK_UPDATE_PUBLIC_KEY }}
   CROSSDESK_DESKTOP_VERSION: ${{ inputs.desktop_version }}
+  # Fallback mirror for the Volcengine RTC SDK archives; the official CDN is
+  # tried first. Set the VOLC_RTC_SDK_BASE_URL repository variable to override.
+  VOLC_RTC_SDK_BASE_URL: ${{ vars.VOLC_RTC_SDK_BASE_URL || 'http://47.87.64.220/sdk' }}
 
 jobs:
   prepare-version:
@@ -111,16 +114,14 @@ jobs:
     strategy:
       matrix:
         include:
+          # Volcengine RTC publishes an x86_64 Linux SDK only, so the desktop
+          # package targets amd64. The RTC libraries are fetched from the
+          # CrossDesk asset server before the build.
           - arch: amd64
             runner: ubuntu-24.04
             # Keep using the published dependency image; upgrade Xmake if needed.
             image: crossdesk/ubuntu20.04:buildenv-cuda12.6.3-gcc10-cmake3.31.6-pipewire0.3.48-xmake3.0.9-rust1.92.0
             package_script: ./apps/desktop/scripts/linux/pkg_amd64.sh
-
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-            image: crossdesk/ubuntu20.04:buildenv-cuda12.6.3-gcc10-cmake3.31.6-pipewire0.3.48-xmake3.0.9-rust1.92.0
-            package_script: ./apps/desktop/scripts/linux/pkg_arm64.sh
 
     container:
       image: ${{ matrix.image }}
@@ -143,6 +144,45 @@ jobs:
         env:
           EXPECTED_ARCH: ${{ matrix.arch }}
         run: bash docker/linux-build/verify-build-image.sh
+
+      - name: Cache Volcengine RTC SDK
+        uses: actions/cache@v5
+        with:
+          path: apps/desktop/third_party/volcengine-rtc
+          key: volcengine-rtc-linux-x86_64-3.60.107.800
+
+      - name: Fetch Volcengine RTC SDK
+        shell: bash
+        run: |
+          SDK_DIR="apps/desktop/third_party/volcengine-rtc"
+          if [[ -f "${SDK_DIR}/lib/libVolcEngineRTC.so" ]]; then
+            echo "Volcengine RTC SDK already cached"
+            exit 0
+          fi
+          OFFICIAL="https://portal.volccdn.com/obj/volcfe/cloud-universal-doc/upload_0d8ee810f3785c400dad7d6fbb229227.zip"
+          EXTRACT="${RUNNER_TEMP}/volc-rtc-sdk"
+          rm -rf "${EXTRACT}"
+          mkdir -p "${EXTRACT}"
+          ZIP="${RUNNER_TEMP}/volcengine-rtc-linux.zip"
+          if curl -fsSL --retry 3 --max-time 600 "${OFFICIAL}" -o "${ZIP}"; then
+            if command -v unzip >/dev/null 2>&1; then
+              unzip -q "${ZIP}" -d "${EXTRACT}"
+            else
+              python3 -m zipfile -e "${ZIP}" "${EXTRACT}"
+            fi
+          else
+            TARBALL="${RUNNER_TEMP}/volcengine-rtc-linux.tar.gz"
+            curl -fsSL --retry 3 --max-time 600 \
+              "${VOLC_RTC_SDK_BASE_URL}/volcengine-rtc-linux-x86_64-3.60.107.800.tar.gz" \
+              -o "${TARBALL}"
+            tar -xzf "${TARBALL}" -C "${EXTRACT}"
+          fi
+          LIB_SRC="$(dirname "$(find "${EXTRACT}" -name 'libVolcEngineRTC.so' -print -quit)")"
+          SDK_SRC="$(dirname "${LIB_SRC}")"
+          mkdir -p "${SDK_DIR}"
+          cp -r "${SDK_SRC}/include" "${SDK_DIR}/"
+          cp -r "${SDK_SRC}/lib" "${SDK_DIR}/"
+          test -f "${SDK_DIR}/lib/libVolcEngineRTC.so"
 
       - name: Ensure Linux desktop build dependencies
         shell: bash
@@ -439,6 +479,43 @@ jobs:
         with:
           minimum-version: ${{ env.XMAKE_MIN_VERSION }}
 
+      - name: Cache Volcengine RTC SDK
+        uses: actions/cache@v5
+        with:
+          path: apps/desktop/third_party/volcengine-rtc
+          key: volcengine-rtc-windows-x64-3.60.107.2100
+
+      - name: Fetch Volcengine RTC SDK
+        shell: pwsh
+        run: |
+          $sdkDir = "apps\desktop\third_party\volcengine-rtc"
+          if (Test-Path "$sdkDir\bin\x64\VolcEngineRTC.dll") {
+            Write-Host "Volcengine RTC SDK already cached"
+            exit 0
+          }
+          $official = "https://portal.volccdn.com/obj/volcfe/cloud-universal-doc/upload_ea0375d4e0a1dba99e6c4adc082da1b3.zip"
+          $archive = "$env:RUNNER_TEMP\volcengine-rtc-windows.zip"
+          curl.exe -fsSL --retry 3 --max-time 600 $official -o $archive
+          if ($LASTEXITCODE -ne 0) {
+            curl.exe -fsSL --retry 3 --max-time 600 "$env:VOLC_RTC_SDK_BASE_URL/volcengine-rtc-windows-3.60.107.2100.zip" -o $archive
+            if ($LASTEXITCODE -ne 0) { throw "Could not download the Volcengine RTC SDK" }
+          }
+          $extract = "$env:RUNNER_TEMP\volc-rtc-sdk"
+          Remove-Item $extract -Recurse -Force -ErrorAction SilentlyContinue
+          Expand-Archive -Path $archive -DestinationPath $extract -Force
+          $root = Get-ChildItem $extract -Recurse -Directory -Filter "VolcEngineRTC" |
+            Where-Object { Test-Path (Join-Path $_.FullName "bin\x64\VolcEngineRTC.dll") } |
+            Select-Object -First 1
+          New-Item -ItemType Directory -Force -Path $sdkDir | Out-Null
+          if ($root) {
+            Copy-Item (Join-Path $root.FullName "*") $sdkDir -Recurse -Force
+          } else {
+            Copy-Item "$extract\*" $sdkDir -Recurse -Force
+          }
+          if (!(Test-Path "$sdkDir\bin\x64\VolcEngineRTC.dll")) {
+            throw "Volcengine RTC SDK extraction failed"
+          }
+
       - name: Prepare CUDA dependencies
         working-directory: ${{ runner.temp }}
         run: |
@@ -669,7 +746,9 @@ jobs:
           mkdir -p release
           cp artifacts/crossdesk-macos-x64-${{ needs.prepare-version.outputs.version }}/* release/crossdesk-macos-x64-${{ needs.prepare-version.outputs.version }}.pkg
           cp artifacts/crossdesk-macos-arm64-${{ needs.prepare-version.outputs.version }}/* release/crossdesk-macos-arm64-${{ needs.prepare-version.outputs.version }}.pkg
-          for ARCH in amd64 arm64; do
+          # The desktop RTC SDK is x86_64 only, so only the amd64 packages are
+          # produced by the Linux build.
+          for ARCH in amd64; do
             for PACKAGE in crossdesk crossdesk-virtual-desktop-xfce; do
               FILE="${PACKAGE}-linux-${ARCH}-${{ needs.prepare-version.outputs.version }}.deb"
               cp "artifacts/crossdesk-linux-${ARCH}-${{ needs.prepare-version.outputs.version }}/${FILE}" "release/${FILE}"

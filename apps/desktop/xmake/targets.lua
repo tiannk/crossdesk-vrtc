@@ -58,6 +58,31 @@ function setup_targets()
         after_build(copy_slint_runtime)
     rule_end()
 
+    -- Volcengine RTC ships a large shared runtime. The CI workflow fetches the
+    -- SDK into apps/desktop/third_party/volcengine-rtc before building; every
+    -- runtime library it needs must sit next to the application binary.
+    local function copy_rtc_runtime(target)
+        local sdk = path.join(os.projectdir(), "apps/desktop/third_party/volcengine-rtc")
+        if not os.isdir(sdk) then
+            return
+        end
+        if target:is_plat("windows") then
+            local bindir = path.join(sdk, "bin/x64")
+            if os.isdir(bindir) then
+                os.cp(path.join(bindir, "*.dll"), target:targetdir())
+            end
+        elseif target:is_plat("linux") then
+            local libdir = path.join(sdk, "lib")
+            if os.isdir(libdir) then
+                os.cp(path.join(libdir, "*.so*"), target:targetdir())
+            end
+        end
+    end
+
+    rule("crossdesk.rtc_runtime")
+        after_build(copy_rtc_runtime)
+    rule_end()
+
     -- Amyuni usbmmidd_v2 virtual display driver for headless Windows hosts.
     -- The installer and the portable archive pick it up from the target
     -- directory; the runtime looks for it next to the executables.
@@ -516,6 +541,25 @@ function setup_targets()
         add_files("apps/desktop/src/thumbnail/*.cpp")
         add_includedirs("apps/desktop/src/thumbnail", {public = true})
 
+    -- Volcengine RTC media transport. MiniRTC keeps signaling, input,
+    -- clipboard and file transfer; screen video and desktop audio travel
+    -- through this module. The 4K/60 fps publishing limits live in
+    -- apps/desktop/src/rtc/rtc_config.h.
+    target("rtc")
+        set_kind("object")
+        add_deps("rd_log", "desktop_common")
+        add_packages("cpp-httplib", "nlohmann_json", "libyuv")
+        add_files("apps/desktop/src/rtc/*.cpp")
+        add_includedirs("apps/desktop/src/rtc", {public = true})
+        add_includedirs("apps/desktop/third_party/volcengine-rtc/include")
+        if is_os("windows") then
+            add_linkdirs("apps/desktop/third_party/volcengine-rtc/lib/x64", {public = true})
+            add_links("VolcEngineRTC", {public = true})
+        elseif is_os("linux") then
+            add_linkdirs("apps/desktop/third_party/volcengine-rtc/lib", {public = true})
+            add_links("VolcEngineRTC", {public = true})
+        end
+
     target("autostart")
         set_kind("object")
         add_deps("rd_log")
@@ -721,7 +765,8 @@ function setup_targets()
             "single_instance",
             "path_manager", "screen_capturer", "speaker_capturer",
             "device_controller", "thumbnail", "version_checker", "tools",
-            "crossdesk_wire", "crossdesk_file_browser", "privacy", "crossdesk_ui")
+            "crossdesk_wire", "crossdesk_file_browser", "privacy", "crossdesk_ui",
+            "rtc")
         add_files("apps/desktop/src/gui/render.cpp", "apps/desktop/src/gui/application/gui_application.cpp",
             "apps/desktop/src/gui/rendering/*.cpp",
             "apps/desktop/src/gui/runtime/*.cpp",
@@ -869,5 +914,6 @@ function setup_targets()
             add_files("apps/desktop/src/platform/linux/headless/headless_session.cpp")
         end
         add_rules("crossdesk.slint_runtime")
+        add_rules("crossdesk.rtc_runtime")
         after_build(copy_usbmmidd_package)
 end

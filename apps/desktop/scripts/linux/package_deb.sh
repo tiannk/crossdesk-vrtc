@@ -120,6 +120,24 @@ if [[ -n "$SLINT_NEEDED" ]]; then
     strip --strip-unneeded "$PRIVATE_DIR/$SLINT_NEEDED"
 fi
 
+# Volcengine RTC ships its own shared runtime plus companion libraries. The
+# xmake build copies them beside the executable; install every piece into the
+# private runtime directory, where the SDK resolves companions via $ORIGIN.
+RTC_RUNTIME_DIR="$(dirname "$BUILD_BINARY")"
+for runtime in "$RTC_RUNTIME_DIR"/libVolcEngineRTC.so* \
+    "$RTC_RUNTIME_DIR"/libbytenn.so* \
+    "$RTC_RUNTIME_DIR"/libRTCFFmpeg.so* \
+    "$RTC_RUNTIME_DIR"/libbytertc_*.so*; do
+    [[ -e "$runtime" ]] || continue
+    install -m 0755 "$runtime" "$PRIVATE_DIR/$(basename "$runtime")"
+done
+if readelf -d "$BUILD_BINARY" | grep -q 'Shared library: \[libVolcEngineRTC\.so'; then
+    if [[ ! -f "$PRIVATE_DIR/libVolcEngineRTC.so" ]]; then
+        echo "Missing Volcengine RTC runtime beside the executable" >&2
+        exit 1
+    fi
+fi
+
 # Check the staged files with only their private runtime directory available.
 # ldd -r can exit successfully even when it reports unresolved symbols, so its
 # diagnostics must also be checked. This does not start the GUI or updater.
