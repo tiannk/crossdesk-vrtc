@@ -2,6 +2,9 @@
 
 #include "rd_log.h"
 #include "runtime/gui_runtime.h"
+#if defined(_WIN32) || defined(__linux__)
+#include "rtc/rtc_media.h"
+#endif
 #if defined(__linux__) && !defined(__OHOS__)
 #include "platform/linux/headless/headless_console.h"
 #endif
@@ -246,6 +249,9 @@ void GuiRuntime::BeginShutdown() {
   if (lan_) lan_->Stop();
   CloseAllRemoteSessions();
   RestoreHostDisplayResolutions(true);
+#if defined(_WIN32) || defined(__linux__)
+  rtc::RtcMedia::Instance().Shutdown();
+#endif
 }
 bool GuiRuntime::ShutdownDrained() {
   TickLan();

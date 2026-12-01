@@ -19,6 +19,9 @@
 #include "rd_log.h"
 #include "runtime/gui_runtime.h"
 #include "speaker_capturer_factory.h"
+#if defined(_WIN32) || defined(__linux__)
+#include "rtc/rtc_media.h"
+#endif
 #if defined(__linux__) && !defined(__OHOS__)
 #include "platform/linux/screen_capturer/screen_capturer_linux.h"
 #endif
@@ -46,6 +49,14 @@ SessionDeviceManager::SessionDeviceManager(GuiRuntime &owner)
                 SpeakerCapturerFactory().Create());
           },
           [this](unsigned char *data, size_t size, const char *) {
+#if defined(_WIN32) || defined(__linux__)
+            // Desktop audio travels through Volcengine RTC while the host room
+            // is joined; MiniRTC only carries it when RTC is unavailable.
+            if (rtc::RtcMedia::Instance().HostJoined()) {
+              rtc::RtcMedia::Instance().PushAudio(data, size, 0);
+              return;
+            }
+#endif
             MiniRtcAudioFrame frame{};
             frame.data = reinterpret_cast<const char *>(data);
             frame.size = size;
@@ -89,6 +100,48 @@ bool SessionDeviceManager::ShouldSendCapturedFrame(
     next_frame_deadline_ = now + interval;
   }
   return true;
+}
+
+bool SessionDeviceManager::PublishCapturedFrameToRtc(
+    const std::string& stream_id, unsigned char* data, int size, int width,
+    int height, const MiniRtcNativeVideoFrame* native_frame) {
+#if defined(_WIN32) || defined(__linux__)
+  if (!rtc::RtcMedia::Instance().HostJoined()) return false;
+  if (width <= 0 || height <= 0 || (width & 1) || (height & 1)) return false;
+  const size_t packed_size = static_cast<size_t>(width) * height * 3 / 2;
+  const uint8_t* nv12 = nullptr;
+  if (data && size > 0 && static_cast<size_t>(size) == packed_size) {
+    nv12 = data;
+  } else if (native_frame && native_frame->owner &&
+             native_frame->copy_to_nv12 &&
+             native_frame->struct_size >= sizeof(MiniRtcNativeVideoFrame)) {
+    // GPU backends hand out a native descriptor; materialize packed NV12 once
+    // and hand it to the RTC encoder.
+    if (rtc_nv12_scratch_.size() != packed_size) {
+      rtc_nv12_scratch_.resize(packed_size);
+    }
+    if (native_frame->copy_to_nv12(native_frame->owner,
+                                   rtc_nv12_scratch_.data(),
+                                   rtc_nv12_scratch_.size()) == 0) {
+      nv12 = rtc_nv12_scratch_.data();
+    }
+  }
+  if (!nv12) return false;
+  if (stream_id.rfind("Display", 0) != 0) return false;
+  const int display_index = std::atoi(stream_id.c_str() + 7) - 1;
+  if (display_index < 0) return false;
+  rtc::RtcMedia::Instance().PushVideo(display_index, nv12, packed_size, width,
+                                      height, 0);
+  return true;
+#else
+  (void)stream_id;
+  (void)data;
+  (void)size;
+  (void)width;
+  (void)height;
+  (void)native_frame;
+  return false;
+#endif
 }
 
 void SessionDeviceManager::ResetCaptureMetrics() {
@@ -246,6 +299,11 @@ int SessionDeviceManager::InitializeScreenCapturer() {
         const bool request_keyframe = capture_restart_pending_.exchange(false) || source_changed;
         last_frame_from_secure_desktop_ = from_secure_desktop;
 
+        // Screen video is relayed by Volcengine RTC whenever the host room is
+        // joined; MiniRTC only carries it as a fallback.
+        const bool rtc_handled = PublishCapturedFrameToRtc(
+            stream_id, data, size, width, height, native_frame);
+
         MiniRtcVideoFrame frame{};
         frame.data = reinterpret_cast<const char *>(data);
         frame.size = size;
@@ -255,6 +313,7 @@ int SessionDeviceManager::InitializeScreenCapturer() {
         frame.native_frame = native_frame;
         const auto send_started = std::chrono::steady_clock::now();
         uint64_t send_errors = 0;
+        if (!rtc_handled) {
         for (const std::string &remote_id : connected_remote_ids) {
           if (owner_.managed_host_frontend_ && remote_id.rfind("lan/", 0) != 0) continue;
           // Warm/shared capture may already be running for another controller.
@@ -273,6 +332,7 @@ int SessionDeviceManager::InitializeScreenCapturer() {
                                                 wire.data(), wire.size());
                   }) != 0)
             ++send_errors;
+        }
         }
         const auto send_us =
             std::chrono::duration_cast<std::chrono::microseconds>(

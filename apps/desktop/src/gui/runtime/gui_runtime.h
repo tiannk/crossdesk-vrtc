@@ -327,6 +327,11 @@ class GuiRuntime : protected gui_detail::GuiState {
                                               std::memory_order_acquire))
       (*wake)();
   }
+  // Volcengine RTC deliverer for decoded remote frames: feeds the same
+  // renderer/CPU presentation path that MiniRTC video used to drive.
+  void OnRtcVideoFrameReceived(const std::string& remote_id, int display_index,
+                               const uint8_t* nv12, size_t size, int width,
+                               int height, int64_t timestamp_us);
 
  private:
   friend class ClipboardController;

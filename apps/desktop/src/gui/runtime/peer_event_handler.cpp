@@ -25,6 +25,9 @@
 #include "rendering/video_frame_diagnostics.h"
 #include "runtime/gui_runtime.h"
 #include "screen_capturer.h"
+#if defined(_WIN32) || defined(__linux__)
+#include "rtc/rtc_media.h"
+#endif
 #if defined(__linux__) && !defined(__OHOS__)
 #include "platform/linux/headless/headless_console.h"
 #endif
@@ -399,6 +402,32 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
         props->connection_established_ = true;
         props->was_connected_ = true;
         props->recent_connection_dirty_ = true;
+#if defined(_WIN32) || defined(__linux__)
+        {
+          // Screen video and desktop audio for this controller travel through
+          // Volcengine RTC; MiniRTC keeps signaling, input and file transfer.
+          const std::string viewer_uid =
+              "viewer-" +
+              std::string(runtime->client_id_,
+                          strnlen(runtime->client_id_,
+                                  sizeof(runtime->client_id_)));
+          std::string rtc_error;
+          if (rtc::RtcMedia::Instance().JoinViewerRoom(
+                  props->remote_id_, viewer_uid, &rtc_error)) {
+            rtc::RtcMedia::Instance().SetVideoFrameCallback(
+                [runtime](const std::string& remote_id, int display_index,
+                          const uint8_t* nv12, size_t size, int width,
+                          int height, int64_t timestamp_us) {
+                  runtime->OnRtcVideoFrameReceived(remote_id, display_index,
+                                                   nv12, size, width, height,
+                                                   timestamp_us);
+                });
+          } else {
+            LOG_WARN("RTC viewer join failed for {}: {}", props->remote_id_,
+                     rtc_error);
+          }
+        }
+#endif
         break;
       }
       case MiniRtcConnectionStatus::MiniRtcConnectionDisconnected:
@@ -407,6 +436,9 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
         runtime->keyboard_.ReleaseRemotePressedKeys(remote_id,
                                                     "connection_closed");
         props->connection_established_ = false;
+#if defined(_WIN32) || defined(__linux__)
+        rtc::RtcMedia::Instance().LeaveViewerRoom(props->remote_id_);
+#endif
         {
           std::lock_guard lock(props->remote_version_mutex_);
           props->remote_host_info_received_ = false;
@@ -546,6 +578,20 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
       runtime->is_server_mode_ = true;
       runtime->devices_.StartSpeakerCapturer();
       runtime->remote_client_id_ = remote_id;
+#if defined(_WIN32) || defined(__linux__)
+      {
+        // Admitted controllers subscribe to this device's room; capture starts
+        // publishing as soon as the room is joined.
+        const std::string host_id(
+            runtime->client_id_,
+            strnlen(runtime->client_id_, sizeof(runtime->client_id_)));
+        std::string rtc_error;
+        if (!host_id.empty() &&
+            !rtc::RtcMedia::Instance().JoinHostRoom(host_id, &rtc_error)) {
+          LOG_WARN("RTC host join failed: {}", rtc_error);
+        }
+      }
+#endif
       if (!runtime->managed_host_frontend_ || handler->IsDirect())
         runtime->start_mouse_controller_ = true;
     }

@@ -17,6 +17,9 @@
 #include "screen_lock.h"
 #include "runtime/device_presence_request.h"
 #include "runtime/gui_runtime.h"
+#if defined(_WIN32) || defined(__linux__)
+#include "rtc/rtc_media.h"
+#endif
 #ifdef _WIN32
 #include "service_host.h"
 #endif
@@ -51,6 +54,10 @@ void GuiRuntime::MuteRemoteAudio(const std::shared_ptr<RemoteSession>& props) {
   props->audio_capture_button_pressed_ = false;
   props->audio_allowed_ = false;
   devices_.ClearAudio(props->remote_id_);
+#if defined(_WIN32) || defined(__linux__)
+  // RTC plays remote audio itself; volume 0 is its mute.
+  rtc::RtcMedia::Instance().SetViewerVolume(props->remote_id_, 0);
+#endif
   // Capable peers stop sending to this controller on the next subscription;
   // old peers remain muted by the local receive gate above.
   props->preview_needs_sync_ = true;
@@ -60,6 +67,9 @@ void GuiRuntime::UnmuteRemoteAudio(const std::shared_ptr<RemoteSession>& props) 
   if (!props || props->closing_) return;
   props->audio_capture_button_pressed_ = true;
   props->preview_needs_sync_ = true;
+#if defined(_WIN32) || defined(__linux__)
+  rtc::RtcMedia::Instance().SetViewerVolume(props->remote_id_, 100);
+#endif
   // Also resume capture on old peers, or after a legacy controller stopped it.
   RemoteAction action{};
   action.type = ControlType::audio_capture;
@@ -254,6 +264,10 @@ void GuiRuntime::HandleServerControllerDisconnected(
   start_mouse_controller_ = false;
   remote_client_id_.clear();
   audio_capture_ = false;
+#if defined(_WIN32) || defined(__linux__)
+  // No controller is left to watch this device; release the RTC publishing room.
+  rtc::RtcMedia::Instance().LeaveHostRoom();
+#endif
 }
 
 void GuiRuntime::HandleScreenLock() {
@@ -362,6 +376,10 @@ void GuiRuntime::CloseRemoteSession(std::shared_ptr<RemoteSession> props) {
   }
   if (props->closing_.exchange(true)) return;
   MuteRemoteAudio(props);
+#if defined(_WIN32) || defined(__linux__)
+  // Stop receiving this device's RTC streams before the renderer is dropped.
+  rtc::RtcMedia::Instance().LeaveViewerRoom(props->remote_id_);
+#endif
   if (props->peer_events_) {
     props->peer_events_->StopAccepting();
     transfers_.Cancel(props->peer_events_.get());

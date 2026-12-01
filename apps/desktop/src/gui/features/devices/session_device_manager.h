@@ -113,6 +113,12 @@ public:
 
 private:
   int InitializeAudioOutput();
+  // Publishes one captured frame through Volcengine RTC. Returns true when the
+  // frame left the process through the RTC room, so the MiniRTC path is skipped.
+  bool PublishCapturedFrameToRtc(const std::string& stream_id,
+                                 unsigned char* data, int size, int width,
+                                 int height,
+                                 const MiniRtcNativeVideoFrame* native_frame);
   unsigned ReleaseMouseButtonMask(unsigned mask);
   bool ShouldSendCapturedFrame(std::chrono::steady_clock::time_point now,
                                int fps);
@@ -175,6 +181,9 @@ private:
   int64_t capture_send_us_ = 0, capture_max_send_us_ = 0;
   std::string last_video_frame_stream_id_;
   bool invalid_video_stream_id_logged_ = false;
+  // Packed NV12 staging for RTC publishing when the backend hands out a native
+  // (GPU) frame. The capture callback is serialized, so one buffer is enough.
+  std::vector<uint8_t> rtc_nv12_scratch_;
 };
 
 } // namespace crossdesk

@@ -18,11 +18,11 @@
 #include "libyuv/convert.h"
 #include "nlohmann/json.hpp"
 
-#include "bytertc_audio_frame.h"
 #include "bytertc_engine_ex.h"
 #include "bytertc_room.h"
 #include "bytertc_room_event_handler.h"
 #include "bytertc_room_ex.h"
+#include "rtc/bytertc_audio_frame.h"
 
 #include "httplib.h"
 #include "nv12_scaler.h"
