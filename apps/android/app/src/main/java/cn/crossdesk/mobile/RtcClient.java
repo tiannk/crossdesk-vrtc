@@ -12,6 +12,7 @@ import com.ss.bytertc.engine.RTCRoomConfig;
 import com.ss.bytertc.engine.RTCRoomEx;
 import com.ss.bytertc.engine.UserInfo;
 import com.ss.bytertc.engine.VideoCanvas;
+import com.ss.bytertc.engine.data.AudioRoute;
 import com.ss.bytertc.engine.data.EngineConfig;
 import com.ss.bytertc.engine.data.StreamIndex;
 import com.ss.bytertc.engine.data.StreamInfo;
@@ -225,6 +226,9 @@ final class RtcClient {
                 return;
             }
             engine.setPlaybackVolume(100);
+            // Desktop audio belongs on the loudspeaker, not the earpiece the
+            // communication profile would pick on a phone.
+            engine.setDefaultAudioRoute(AudioRoute.AUDIO_ROUTE_SPEAKERPHONE);
             room = engine.createRTCRoom(token.optString("room_id", roomId));
             if (room == null) {
                 callbacks.failed("RTC room create failed");
