@@ -3,12 +3,11 @@ name: Release Mobile
 on:
   push:
     tags:
-      - "ios-v*"
       - "android-v*"
   workflow_dispatch:
     inputs:
       source_tag:
-        description: "Existing tag: ios-v0.0.1-20261002 or android-v0.1.0-20261002."
+        description: "Existing tag: android-v0.1.0-20261002."
         required: true
         type: string
 
@@ -43,22 +42,14 @@ jobs:
           import subprocess
 
           tag = os.environ["SOURCE_TAG"]
-          match = re.fullmatch(r"(ios|android)-(v[0-9]+\.[0-9]+\.[0-9]+-([0-9]{8}))", tag)
+          match = re.fullmatch(r"(android)-(v[0-9]+\.[0-9]+\.[0-9]+-([0-9]{8}))", tag)
           if not match:
-              raise ValueError("Use an existing ios-v<app-version>-YYYYMMDD or android-v<app-version>-YYYYMMDD tag")
+              raise ValueError("Use an existing android-v<app-version>-YYYYMMDD tag")
           datetime.datetime.strptime(match[3], "%Y%m%d")
           sha = subprocess.check_output(
               ["git", "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}"], text=True).strip()
           with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
               stream.write(f"platform={match[1]}\ntag={tag}\nversion={match[2]}\nsha={sha}\n")
-
-  build-ios:
-    name: Build iOS release
-    needs: prepare
-    if: needs.prepare.outputs.platform == 'ios'
-    uses: ./.github/workflows/build-ios.yml
-    with:
-      source_tag: ${{ needs.prepare.outputs.tag }}
 
   build-android:
     name: Build Android release
@@ -83,8 +74,8 @@ jobs:
 
   release:
     name: Publish mobile release
-    needs: [prepare, build-ios, build-android, sign-android]
-    if: ${{ !cancelled() && (needs.build-ios.result == 'success' || needs.sign-android.result == 'success') }}
+    needs: [prepare, build-android, sign-android]
+    if: ${{ !cancelled() && (needs.build-android.result == 'success' || needs.sign-android.result == 'success') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -96,7 +87,7 @@ jobs:
       SOURCE_TAG: ${{ needs.prepare.outputs.tag }}
       SOURCE_SHA: ${{ needs.prepare.outputs.sha }}
       VERSION: ${{ needs.prepare.outputs.version }}
-      BUILD_VERSION: ${{ needs.build-ios.outputs.version || needs.build-android.outputs.version }}
+      BUILD_VERSION: ${{ needs.build-android.outputs.version }}
     steps:
       - name: Checkout publishing scripts
         uses: actions/checkout@v5
@@ -112,19 +103,14 @@ jobs:
       - name: Download mobile release artifact
         uses: actions/download-artifact@v8
         with:
-          name: crossdesk-${{ env.PLATFORM }}-arm64${{ env.PLATFORM == 'ios' && '-unsigned' || '' }}-${{ env.VERSION }}
+          name: crossdesk-${{ env.PLATFORM }}-arm64-${{ env.VERSION }}
           path: release
 
       - name: Prepare release notes
         shell: bash
         run: |
-          if [[ "${PLATFORM}" == "ios" ]]; then
-            PLATFORM_NAME="iOS"
-            SIGNING_NOTE="The arm64 ZIP contains an unsigned app, source metadata, third-party sources and any generated dSYM. Sign the app before device installation."
-          else
-            PLATFORM_NAME="Android"
-            SIGNING_NOTE="The arm64 Release APK is signed with the CrossDesk publishing key and can be installed directly. It includes source metadata, license documents and native build recipes."
-          fi
+          PLATFORM_NAME="Android"
+          SIGNING_NOTE="The arm64 Release APK is signed with the CrossDesk publishing key and can be installed directly. It includes source metadata, license documents and native build recipes."
           cat > "${RUNNER_TEMP}/mobile-release-notes.md" << EOF
           ${PLATFORM_NAME} ${VERSION}
 
@@ -142,7 +128,7 @@ jobs:
           # prepare requires an existing tag; this does not move its source commit.
           # Using the default branch lets GITHUB_TOKEN update older release metadata.
           target_commitish: ${{ github.event.repository.default_branch }}
-          name: ${{ env.PLATFORM == 'ios' && 'iOS' || 'Android' }} ${{ env.VERSION }}
+          name: Android ${{ env.VERSION }}
           draft: false
           prerelease: false
           make_latest: "false"
@@ -171,7 +157,7 @@ jobs:
       - name: Update mobile version and download URL
         shell: bash
         env:
-          RELEASE_NAME: ${{ env.PLATFORM == 'ios' && 'iOS' || 'Android' }} ${{ env.VERSION }}
+          RELEASE_NAME: Android ${{ env.VERSION }}
         run: |
           python3 .github/scripts/update_version_manifest.py \
             --current current-version.json --output version.json --artifacts release \

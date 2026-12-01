@@ -95,35 +95,9 @@ If accelerated uploads time out, set `CROSSDESK_MACOS_NOTARY_S3_ACCELERATION=fal
 
 Set `CROSSDESK_MACOS_KEYCHAIN` to use a custom keychain containing both signing identities and the notary profile. Never commit private keys, P12 files or passwords. See Apple's [Developer ID certificate guide](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) and [notarization requirements](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
 
-### Signing and notarization in GitHub Actions
+### CI build scope
 
-The [Build and Release workflow](../.github/workflows/build.yml) automatically signs, notarizes and staples macOS installers for `v*` release tags. Manual runs can enable `sign_macos`; ordinary branch pushes and unchecked manual runs retain ad-hoc signing. Each architecture is processed on its own runner. Signed builds upload their normal artifacts only after notarization and Gatekeeper verification succeed; missing secrets or notarization failures block publication.
-
-In **Keychain Access → My Certificates**, export the `Developer ID Application` and `Developer ID Installer` identities **with their private keys** into two `.p12` files, using the same export password for both. A `.cer` file alone is insufficient. Keep these files outside the repository, for example `~/Downloads/crossdesk-application.p12` and `~/Downloads/crossdesk-installer.p12`.
-
-Add these repository secrets under **Settings → Secrets and variables → Actions → New repository secret**:
-
-| Secret | Value |
-| --- | --- |
-| `MACOS_APP_CERTIFICATE_P12_BASE64` | Base64 of the Application certificate/private-key `.p12` |
-| `MACOS_INSTALLER_CERTIFICATE_P12_BASE64` | Base64 of the Installer certificate/private-key `.p12` |
-| `MACOS_P12_PASSWORD` | Shared export password for both `.p12` files |
-| `APPLE_ID` | Apple account email with access to the developer team |
-| `APPLE_APP_SPECIFIC_PASSWORD` | App-specific password generated for notarization |
-| `APPLE_TEAM_ID` | The 10-character team ID of both certificates |
-
-Run these commands separately and paste each clipboard value into its corresponding Base64 secret. Save the first secret before running the second command:
-
-```bash
-base64 -i "$HOME/Downloads/crossdesk-application.p12" | pbcopy
-base64 -i "$HOME/Downloads/crossdesk-installer.p12" | pbcopy
-```
-
-Your local `crossdesk-notary` profile does not synchronize to GitHub runners. The workflow recreates it in a temporary keychain, selects valid identities matching the team ID, allows signing tools to access only those imported keys without interactive prompts, and deletes signing/notarization credentials at the end of the job. No extra keychain password secret or provisioning profile is required for the current Developer ID distribution setup.
-
-After committing and pushing the workflow and supporting scripts, first run it manually with `desktop_version` set and `sign_macos` enabled. Confirm that `Notarize and staple macOS installer` succeeds for both ARM64 and Intel before pushing a release tag.
-
-CI waits up to 60 minutes for notarization. If Apple is still processing, the job fails and blocks publication, while preserving `macos-pending-notarization-*` installer artifacts and `macos-notarization-*` JSON diagnostics for 14 days. Download them and use the saved submission ID as described above to resume checking and staple the package without uploading it again. Pending artifacts are not completed notarized releases.
+The [Build and Release workflow](../.github/workflows/build.yml) in this repository builds only Windows (installer and portable), Linux (deb) and Android (APK). It produces no macOS installer and does not build the iOS app; build, sign and package a macOS version locally as described above, and build and sign iOS from the upstream Xcode project.
 
 ## Linux
 
@@ -339,12 +313,6 @@ xmake r -d crossdesk
 ```
 
 For more information, please refer to the [official Xmake documentation](https://xmake.io/guide/quick-start.html).
-
-## iOS / iPadOS
-
-The native client has a separate Xcode project. Run it on an arm64 iPhone or iPad with iOS 16+ or in the iOS simulator on an Apple Silicon Mac. See the [iOS development guide](../apps/ios/README.md) for build and media/file-transfer checks.
-
-[iOS CI](../.github/workflows/build-ios.yml) runs on relevant pull requests, from the main workflow, or manually. It builds for physical devices, verifies the arm64 architecture, version, source metadata and privacy declarations, and packages the unsigned app and debug symbols in a ZIP. Sign this build before installing it on a device.
 
 ## Refreshing screenshots
 

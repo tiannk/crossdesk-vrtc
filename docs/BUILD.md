@@ -95,35 +95,9 @@ CROSSDESK_MACOS_NOTARY_PROFILE=crossdesk-notary \
 
 自定义钥匙串可通过 `CROSSDESK_MACOS_KEYCHAIN` 指定，证书私钥与公证 Profile 都需要存放在该钥匙串。不要将私钥、P12 文件或密码提交到仓库。苹果说明：[Developer ID 证书](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)、[公证要求](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)。
 
-### GitHub Actions 自动签名与公证
+### CI 构建范围
 
-[Build and Release 工作流](../.github/workflows/build.yml) 对 `v*` 发布标签自动启用 macOS 签名、公证与票据附加；手动运行时可勾选 `sign_macos`。普通分支推送及未勾选的手动构建沿用 ad-hoc 签名。两种架构均在各自 runner 上完成处理，只有公证及 Gatekeeper 校验成功的签名构建才上传正式产物；缺少 Secrets 或公证失败会阻止发布。
-
-先在本机“钥匙串访问 → 我的证书”中，分别将 `Developer ID Application` 和 `Developer ID Installer` **连同对应私钥**导出为两个 `.p12` 文件，并为这两个文件设置相同的导出密码。只有 `.cer` 证书文件不能用于 CI 签名。文件保存在工程之外，例如 `~/Downloads/crossdesk-application.p12` 和 `~/Downloads/crossdesk-installer.p12`。
-
-在 GitHub 仓库 **Settings → Secrets and variables → Actions → New repository secret** 中配置：
-
-| Secret | 内容 |
-| --- | --- |
-| `MACOS_APP_CERTIFICATE_P12_BASE64` | Application 证书及私钥的 `.p12` 文件的 Base64 |
-| `MACOS_INSTALLER_CERTIFICATE_P12_BASE64` | Installer 证书及私钥的 `.p12` 文件的 Base64 |
-| `MACOS_P12_PASSWORD` | 导出两个 `.p12` 时设置的共同密码 |
-| `APPLE_ID` | 拥有该开发团队权限的 Apple 账户邮箱 |
-| `APPLE_APP_SPECIFIC_PASSWORD` | 为公证生成的 App 专用密码 |
-| `APPLE_TEAM_ID` | 两张证书所属的 10 位团队 ID |
-
-在本机分别执行以下命令，将剪贴板内容粘贴到对应的 Base64 Secret。先保存第一项，再执行第二条命令：
-
-```bash
-base64 -i "$HOME/Downloads/crossdesk-application.p12" | pbcopy
-base64 -i "$HOME/Downloads/crossdesk-installer.p12" | pbcopy
-```
-
-本机保存的 `crossdesk-notary` 钥匙串 Profile 不会同步到 GitHub runner。工作流使用上述 Secrets 在临时钥匙串中重建 Profile，自动选择与团队 ID 匹配的有效证书，配置签名工具无需交互访问这些临时私钥，并在任务结束时删除证书和公证凭据。无需额外设置钥匙串密码 Secret，也无需为当前 Developer ID 分发流程配置 provisioning profile。
-
-配置后先手动运行工作流：填写 `desktop_version`，勾选 `sign_macos`，确认 ARM64、Intel 的 `Notarize and staple macOS installer` 步骤均成功，再推送发布标签。需要先将工作流和配套脚本提交、推送到 GitHub，新的开关和步骤才会生效。
-
-CI 最多等待公证 60 分钟；若 Apple 仍在处理，任务失败并阻止发布，但会保留 `macos-pending-notarization-*` 安装包及 `macos-notarization-*` JSON 诊断产物 14 天。下载产物后，按上一节用已保存的提交 ID 查询并附加票据，无需重复上传同一个包。不要将 pending 产物当作已经完成公证的发布包。
+本仓库的 [Build and Release 工作流](../.github/workflows/build.yml) 只构建 Windows（安装包与便携版）、Linux（deb）和 Android（APK）。它不产出 macOS 安装包，也不构建 iOS 应用；需要 macOS 版本时按上文在本机完成签名和打包，iOS 请使用上游的 Xcode 工程自行构建签名。
 
 ## Linux
 
@@ -326,12 +300,6 @@ xmake r -d crossdesk
 ```
 
 更多使用方法可参考 [Xmake 官方文档](https://xmake.io/guide/quick-start.html)。
-
-## iOS / iPadOS
-
-原生客户端使用独立 Xcode 工程，可在 iOS 16+ 的 arm64 真机或 Apple Silicon Mac 上的 iOS 模拟器运行。构建与音视频、文件传输验证步骤见 [iOS 开发说明](../apps/ios/README.md)。
-
-[iOS CI](../.github/workflows/build-ios.yml) 可手动运行，修改 iOS 相关文件的 PR 和主构建工作流也会触发。它构建真机版，校验 arm64 架构、版本、源码信息和隐私声明，将未签名应用与调试符号打成 ZIP。使用该产物安装到真机前需自行签名。
 
 ## 更新界面截图
 

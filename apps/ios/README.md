@@ -119,11 +119,12 @@ The first build phase builds MiniRTC and the CrossDesk wire library, downloads
 and builds their dependencies, then merges the iPhoneOS archives into a local library under
 `Vendor/`. OpenSSL is kept separate and packaged as a static framework with SDK
 privacy resources in the Xcode products directory. Device and simulator builds
-use separate native archives and package caches. The exact tool versions used by CI are recorded in the
-[iOS workflow](../../.github/workflows/build-ios.yml).
+use separate native archives and package caches. This fork ships Windows, Linux
+and Android builds only; the iOS app is not built by CI, so build and sign it
+locally with the steps below.
 
-You can also build the target without code signing. The resulting app, like
-the unsigned CI artifact, requires signing before device installation:
+You can also build the target without code signing; sign the result before
+installing it on a device:
 
 ```sh
 xcodebuild -project apps/ios/CrossDeskMobile.xcodeproj \
@@ -203,16 +204,11 @@ and bundle validation** below.
 
 ## GitHub Actions
 
-[`Build iOS`](../../.github/workflows/build-ios.yml) can run independently from
-the Actions page. Pull requests changing the iOS app, MiniRTC, shared wire code
-or relevant build configuration also trigger it. The main
-[`Build and Release`](../../.github/workflows/build.yml) workflow calls the same
-workflow on branch/tag pushes and manual runs, and waits for its result before
-publishing a version-tag release.
-
-The workflow builds with the minimum supported Xmake version (3.1.1) and retains
-the pinned Xcode/SDK, dependency cache, native input validation, unsigned arm64
-Release build, and app-bundle verification. Unit tests run locally as needed.
+This fork does not build or publish the iOS app: no workflow here compiles
+`apps/ios`, and the main
+[`Build and Release`](../../.github/workflows/build.yml) workflow produces only
+the Windows, Linux and Android artifacts. Build, verify and sign the app locally
+with the commands in this guide.
 It uploads
 `crossdesk-ios-arm64-unsigned-v<version>-<date>.zip`,
 including the app, source metadata, third-party source catalog, rights notice
