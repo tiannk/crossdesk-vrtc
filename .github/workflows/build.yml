@@ -182,8 +182,16 @@ jobs:
       - name: Ensure Linux desktop build dependencies
         shell: bash
         run: |
+          # The Ubuntu archive is intermittently unreachable from hosted runners;
+          # retry, then fall back to the Azure mirror before failing the build.
+          retry_apt_update() {
+            local opts=(-o Acquire::Retries=5 -o Acquire::http::Timeout=30)
+            if apt-get "${opts[@]}" update; then return 0; fi
+            sed -i 's#http://archive.ubuntu.com/ubuntu#http://azure.archive.ubuntu.com/ubuntu#g; s#http://security.ubuntu.com/ubuntu#http://azure.archive.ubuntu.com/ubuntu#g' /etc/apt/sources.list
+            apt-get "${opts[@]}" update
+          }
           if ! pkg-config --exists dbus-1 fribidi libdrm fuse fuse3; then
-            apt-get update
+            retry_apt_update
             apt-get install -y --no-install-recommends \
               libdbus-1-dev libfribidi-dev libdrm-dev libfuse-dev libfuse3-dev
             rm -rf /var/lib/apt/lists/*
@@ -209,7 +217,8 @@ jobs:
 
       - name: Install Linux headless runtime dependencies
         run: |
-          apt-get update
+          apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update ||
+            apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
           apt-get install -y --no-install-recommends xvfb xfce4 dbus
 
       - name: Package
@@ -219,7 +228,8 @@ jobs:
 
       - name: Verify Ubuntu 20.04 package dependency resolution
         run: |
-          apt-get update
+          apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update ||
+            apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
           for PACKAGE in crossdesk crossdesk-virtual-desktop-xfce; do
             apt-get install --simulate "${GITHUB_WORKSPACE}/${PACKAGE}-linux-${{ matrix.arch }}-${LEGAL_VERSION}.deb"
           done
