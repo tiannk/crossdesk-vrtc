@@ -113,6 +113,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private Runnable videoSettingsTimeout;
     private RemoteDisplayResolutions displayResolutions=new RemoteDisplayResolutions();
     private Runnable displayResolutionTimeout;
+    // Set once the session has auto-matched the host mode to this screen.
+    private boolean autoResolution;
     private final HashMap<Pair<Integer, Integer>, Integer> pressed = new HashMap<>();
     private final InputManager.InputDeviceListener inputDevices = new InputManager.InputDeviceListener() {
         @Override public void onInputDeviceAdded(int id) {}
@@ -961,6 +963,27 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(remoteUpdateDialog!=null){remoteUpdateDialog.dismiss();remoteUpdateDialog=null;}
     }
     private void cancelDisplayResolutionTimeout(){if(displayResolutionTimeout!=null)mainHandler.removeCallbacks(displayResolutionTimeout);displayResolutionTimeout=null;}
+    // Once per session, ask the host for the desktop mode that best matches this
+    // screen, so the picture fills the device instead of being letterboxed.
+    private void matchDisplayResolution(){
+        if(autoResolution||!ready||session==null||displayResolutions.pending)return;
+        RemoteDisplayResolutions.Display display=displayResolutions.display(selectedDisplay);
+        if(display==null||display.modes.isEmpty())return;
+        autoResolution=true;
+        android.util.DisplayMetrics metrics=getResources().getDisplayMetrics();
+        int targetLong=Math.max(metrics.widthPixels,metrics.heightPixels);
+        int targetShort=Math.max(1,Math.min(metrics.widthPixels,metrics.heightPixels));
+        double targetAspect=(double)targetLong/targetShort;
+        RemoteDisplayResolutions.Mode best=null;double bestScore=Double.MAX_VALUE;
+        for(RemoteDisplayResolutions.Mode mode:display.modes){
+            int longEdge=Math.max(mode.width,mode.height),shortEdge=Math.max(1,Math.min(mode.width,mode.height));
+            double aspect=Math.abs((double)longEdge/shortEdge-targetAspect);
+            double area=Math.abs(Math.log((double)longEdge*shortEdge/((double)targetLong*targetShort)));
+            double score=aspect*10+area;
+            if(score<bestScore){bestScore=score;best=mode;}
+        }
+        if(best!=null)updateDisplayResolution(best);
+    }
     private void updateDisplayResolution(RemoteDisplayResolutions.Mode mode){
         if(!ready||session==null||!hasNetworkConsent())return;
         RemoteDisplayResolutions.Display display=displayResolutions.display(selectedDisplay);
@@ -979,7 +1002,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(controls!=null)controls.displayResolutions(displayResolutions,selectedDisplay);
     }
     private void resetVideoSettings(){
-        cancelDisplayResolutionTimeout();displayResolutions=new RemoteDisplayResolutions();
+        cancelDisplayResolutionTimeout();displayResolutions=new RemoteDisplayResolutions();autoResolution=false;
         cancelVideoSettingsTimeout();
         android.util.DisplayMetrics metrics=getResources().getDisplayMetrics();
         videoSettings=new RemoteVideoSettings(preferences.getInt("videoPreference",1),Math.max(metrics.widthPixels,metrics.heightPixels));
@@ -998,6 +1021,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             if(!displayResolutions.pending)cancelDisplayResolutionTimeout();
             if(controls!=null)controls.displayResolutions(displayResolutions,selectedDisplay);
             if(message.optInt("type",-1)==16)return;
+            matchDisplayResolution();
         }
         if(message.optInt("type",-1)==5){JSONObject service=message.optJSONObject("service_status");remoteServiceAvailable=service!=null&&service.optBoolean("available",false);return;}
         if(message.optInt("type",-1)==12){if(!ready)return;videoSettings.receive(message);if(!videoSettings.pending)cancelVideoSettingsTimeout();if(controls!=null)controls.videoSettings(videoSettings);return;}

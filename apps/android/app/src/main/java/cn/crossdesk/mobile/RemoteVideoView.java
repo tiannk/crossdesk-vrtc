@@ -126,8 +126,61 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
     }
     void setGameMode(boolean active) {
         releaseMouse();
+        if (!active) exitGamePointerCapture();
         gameMode = active;
         refreshCursorVisibility();
+    }
+    private int gameButtons;
+    // A connected mouse drives the game through pointer capture: the system
+    // pointer is hidden and confined to the view, and only relative motion
+    // reaches the host, which is what an FPS needs to keep turning once the
+    // pointer would otherwise reach the edge of the picture.
+    private boolean gameMouse(MotionEvent event) {
+        if (!session.supportsRelativeMouse() || !isMouse(event)) return false;
+        if (!hasPointerCapture()) {
+            if (!hasFocus()) requestFocus();
+            requestPointerCapture();
+        }
+        return true;
+    }
+    void exitGamePointerCapture() {
+        gameButtons = 0;
+        if (hasPointerCapture()) releasePointerCapture();
+    }
+    @Override public boolean onCapturedPointerEvent(MotionEvent event) {
+        if (!gameMode || !session.supportsRelativeMouse()) {
+            int previous = gameButtons;
+            gameButtons = 0;
+            for (int i = 0; i < 3; ++i)
+                if ((previous & (1 << i)) != 0) session.pointerRelative(2 * i + 2, 0, 0, 0);
+            if (hasPointerCapture()) releasePointerCapture();
+            return false;
+        }
+        int action = event.getActionMasked();
+        int buttons = event.getButtonState();
+        if (action == MotionEvent.ACTION_BUTTON_PRESS) buttons |= event.getActionButton();
+        else if (action == MotionEvent.ACTION_BUTTON_RELEASE) buttons &= ~event.getActionButton();
+        buttons &= MotionEvent.BUTTON_PRIMARY | MotionEvent.BUTTON_SECONDARY | MotionEvent.BUTTON_TERTIARY;
+        int mask = 0;
+        if ((buttons & MotionEvent.BUTTON_PRIMARY) != 0) mask |= 1;
+        if ((buttons & MotionEvent.BUTTON_SECONDARY) != 0) mask |= 2;
+        if ((buttons & MotionEvent.BUTTON_TERTIARY) != 0) mask |= 4;
+        int changed = gameButtons ^ mask;
+        for (int i = 0; i < 3; ++i) {
+            if ((changed & (1 << i)) == 0) continue;
+            session.pointerRelative(2 * i + ((mask & (1 << i)) != 0 ? 1 : 2), 0, 0, 0);
+        }
+        gameButtons = mask;
+        float dx = event.getAxisValue(MotionEvent.AXIS_RELATIVE_X);
+        float dy = event.getAxisValue(MotionEvent.AXIS_RELATIVE_Y);
+        if (dx != 0 || dy != 0) session.pointerRelative(0, dx, dy, 0);
+        if (action == MotionEvent.ACTION_SCROLL) {
+            int vertical = Math.round(event.getAxisValue(MotionEvent.AXIS_VSCROLL));
+            int horizontal = Math.round(event.getAxisValue(MotionEvent.AXIS_HSCROLL));
+            if (vertical != 0) session.pointerRelative(7, 0, 0, vertical);
+            if (horizontal != 0) session.pointerRelative(8, 0, 0, horizontal);
+        }
+        return true;
     }
     void setRelative(boolean value) { releaseMouse(); relative=value; }
     void setPictureInPicture(boolean value) {
@@ -156,6 +209,10 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         video = new SurfaceView(context); video.getHolder().addCallback(this);
         addView(video, new LayoutParams(1, 1, android.view.Gravity.CENTER));
         mouseInput.aimVirtualPointer = this::aimMouseBar;
+        // Pointer capture, which game mode uses to confine a physical mouse,
+        // requires the capturing view to hold focus.
+        setFocusable(true);
+        setFocusableInTouchMode(true);
         cursor = new Cursor(context);
         // Keep input in container coordinates so transforms never move its hit area.
         addView(cursor, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
@@ -324,7 +381,8 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
     }
 
     private boolean hardwareMouse(MotionEvent event) {
-        if (pictureInPicture || gameMode || !hasWindowFocus()) return false;
+        if (pictureInPicture || !hasWindowFocus()) return false;
+        if (gameMode) return gameMouse(event);
         int action = event.getActionMasked();
         int device = event.getDeviceId();
         if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_UP) {
@@ -497,7 +555,11 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
     }
     @Override public void surfaceChanged(SurfaceHolder holder,int format,int width,int height) { }
     @Override public void surfaceDestroyed(SurfaceHolder holder) { releaseMouse(); session.surface(null); }
-    @Override protected void onDetachedFromWindow() { releaseMouse(); super.onDetachedFromWindow(); }
+    @Override protected void onDetachedFromWindow() {
+        releaseMouse();
+        exitGamePointerCapture();
+        super.onDetachedFromWindow();
+    }
     private final class Cursor extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path arrow = new Path();
