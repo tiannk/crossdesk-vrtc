@@ -249,13 +249,20 @@ struct RtcMedia::Impl {
     if (no_audio && std::string(no_audio) == "1") {
       config.parameters = "{\"no_audio_device\":1}";
     }
+    // This process streams a live desktop/game feed that the controller drives
+    // with a captured mouse, so ask the SDK for its game-scene media path
+    // (lower latency than the default communication profile). Set
+    // CROSSDESK_RTC_GAME_SCENE=0 to fall back for troubleshooting.
+    const char* game_scene = std::getenv("CROSSDESK_RTC_GAME_SCENE");
+    config.is_game_scene = !(game_scene && std::string(game_scene) == "0");
     slot.engine = IRTCEngineEx::createRTCEngineExMulti(config, slot.events.get());
     if (!slot.engine) {
       LOG_ERROR("Failed to create Volcengine RTC engine (app_id={})", app_id);
       return nullptr;
     }
     slot.engine->setAudioScenario(kAudioScenarioTypeChatRoom);
-    LOG_INFO("RTC engine ready (app_id={})", app_id);
+    LOG_INFO("RTC engine ready (app_id={}, game_scene={})", app_id,
+             config.is_game_scene ? "on" : "off");
     IRTCEngineEx* engine = slot.engine;
     engines.emplace(app_id, std::move(slot));
     return engine;

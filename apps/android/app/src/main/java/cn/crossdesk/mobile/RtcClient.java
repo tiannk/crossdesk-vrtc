@@ -220,6 +220,10 @@ final class RtcClient {
             EngineConfig config = new EngineConfig();
             config.context = context;
             config.appID = token.getString("app_id");
+            // The picture is a live desktop/game feed the user drives with a
+            // captured mouse, so use the SDK's game-scene media path: lower
+            // playback latency than the default communication profile.
+            config.isGameScene = true;
             engine = RTCEngine.createRTCEngineMulti(config, engineEvents);
             if (engine == null) {
                 callbacks.failed("RTC engine create failed");
