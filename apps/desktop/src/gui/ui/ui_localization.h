@@ -282,6 +282,10 @@ inline int ApplyStreamWindowStrings(
   strings.set_privacy_disable(Text(localization::privacy_disable[language]));
   strings.set_control_mouse(Text(localization::control_mouse[language]));
   strings.set_release_mouse(Text(localization::release_mouse[language]));
+  strings.set_game_mode(Text(localization::game_mode[language]));
+  // The local exit shortcut only applies to the desktop client.
+  strings.set_exit_game_mode(
+      Text(localization::exit_game_mode[language] + " (Ctrl+Alt+Shift+G)"));
   strings.set_settings(Text(localization::settings[language]));
   strings.set_mouse_sensitivity(Text(localization::mouse_sensitivity[language]));
   strings.set_wheel_sensitivity(Text(localization::wheel_sensitivity[language]));

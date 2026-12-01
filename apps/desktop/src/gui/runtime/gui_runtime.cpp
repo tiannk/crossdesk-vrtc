@@ -152,6 +152,46 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta) {
   }
 }
 
+bool GuiRuntime::ConsumeGameModeHotkey(int key_code, bool is_down) {
+  constexpr unsigned kCtrl = 1u << 0;
+  constexpr unsigned kShift = 1u << 1;
+  constexpr unsigned kAlt = 1u << 2;
+  unsigned modifier = 0;
+  switch (key_code) {
+    case 0x11: modifier = kCtrl; break;   // VK_CONTROL
+    case 0x10: modifier = kShift; break;  // VK_SHIFT
+    case 0x12: modifier = kAlt; break;    // VK_MENU
+    default: break;
+  }
+  if (modifier) {
+    if (is_down)
+      game_mode_hotkey_mods_ |= modifier;
+    else
+      game_mode_hotkey_mods_ &= ~modifier;
+    return false;
+  }
+  // A swallowed press keeps its release local so the host never sees a lone up.
+  if (!is_down) {
+    if (game_mode_hotkey_swallowed_ && key_code == 'G') {
+      game_mode_hotkey_swallowed_ = false;
+      return true;
+    }
+    return false;
+  }
+  bool game_mode = false;
+  {
+    std::shared_lock lock(remote_sessions_mutex_);
+    const auto it = remote_sessions_.find(controlled_remote_id_);
+    game_mode = it != remote_sessions_.end() && it->second->game_mode_;
+  }
+  const unsigned all = kCtrl | kShift | kAlt;
+  if (!game_mode || key_code != 'G' || (game_mode_hotkey_mods_ & all) != all)
+    return false;
+  game_mode_hotkey_swallowed_ = true;
+  ToggleGameModeForControlledSession();
+  return true;
+}
+
 bool GuiRuntime::PrepareSharedGuiIdentity(bool import_existing,
                                          std::string* error_out) {
   if (error_out) error_out->clear();

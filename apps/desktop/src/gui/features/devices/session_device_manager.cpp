@@ -972,6 +972,8 @@ void SessionDeviceManager::DrainCapturedKeyboardInput() {
     return;
   }
   for (const KeyboardInput &input : inputs.events) {
+    // Game mode owns a local hotkey; consumed edges never reach the host.
+    if (owner_.ConsumeGameModeHotkey(input.key_code, input.is_down)) continue;
     owner_.keyboard_.SendKeyCommand(input.key_code, input.is_down,
                                     input.scan_code, input.extended);
   }

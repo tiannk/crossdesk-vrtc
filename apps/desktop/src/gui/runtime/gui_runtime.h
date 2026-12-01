@@ -191,6 +191,14 @@ class GuiRuntime : protected gui_detail::GuiState {
   // UI thread: send mapped mouse/keyboard input to the current control target,
   // or every connected session while that target leads DeskHub group control.
   void SendRemoteInput(RemoteAction action, float wheel_delta = 0);
+  // Ctrl+Alt+Shift+G leaves game mode. The captured queue owns every key edge,
+  // so modifiers are tracked from that stream and the combination is swallowed
+  // instead of reaching the remote host.
+  bool ConsumeGameModeHotkey(int key_code, bool is_down);
+  // Overridden by the Slint shell, which owns the native pointer confinement.
+  virtual void ToggleGameModeForControlledSession() {}
+  unsigned game_mode_hotkey_mods_ = 0;
+  bool game_mode_hotkey_swallowed_ = false;
   InputOutcome ApplyRemoteInput(const std::string& remote_id, const RemoteAction& action);
   void HandleAutomation(const std::string& remote_id, const nlohmann::json& request);
   DesktopAutomation desktop_automation_;

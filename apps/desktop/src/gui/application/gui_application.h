@@ -121,6 +121,16 @@ private:
   void UpdateVideoFrameScheduler();
   void SyncStreamKeyboardFocus();
   void SetStreamKeyboardFocus(StreamView& view, bool focused);
+  // Game mode: confine the local pointer and forward relative motion so 3D
+  // games on the host receive raw-like mouse input.
+  void TickGameMode();
+  void SetGameMode(StreamView& view, bool enabled);
+  void ToggleGameModeForControlledSession() override;
+  bool game_pointer_active_ = false;
+  float game_pointer_center_x_ = 0;
+  float game_pointer_center_y_ = 0;
+  float game_pointer_last_x_ = 0;
+  float game_pointer_last_y_ = 0;
   bool AcceptStreamInput(StreamView& view);
   void SyncIncomingControllers();
   void SyncTrustedDevices();

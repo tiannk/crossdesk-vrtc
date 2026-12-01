@@ -611,6 +611,8 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"正在获取后台主机状态", {"正在获取后台主机状态", "Checking background host status", "Проверка состояния фонового хоста", "正在取得背景主機狀態", "バックグラウンドホストの状態を確認中", "백그라운드 호스트 상태 확인 중", "Status des Hintergrundhosts wird abgefragt", "Vérification de l’état de l’hôte en arrière-plan", "Consultando el estado del host en segundo plano", "Verificando o estado do host em segundo plano", "Arka plan ana makinesinin durumu denetleniyor", "בודק את מצב המארח ברקע"}},
   {"后台主机位于其他 Windows 会话", {"后台主机位于其他 Windows 会话", "The background host is in another Windows session", "Фоновый хост работает в другом сеансе Windows", "背景主機位於其他 Windows 工作階段", "バックグラウンドホストは別の Windows セッションで実行されています", "백그라운드 호스트가 다른 Windows 세션에서 실행 중입니다", "Der Hintergrundhost läuft in einer anderen Windows-Sitzung", "L’hôte en arrière-plan s’exécute dans une autre session Windows", "El host en segundo plano está en otra sesión de Windows", "O host em segundo plano está em outra sessão do Windows", "Arka plan ana makinesi başka bir Windows oturumunda çalışıyor", "המארח ברקע פועל בהפעלת Windows אחרת"}},
   {"通过 IP 添加", {"通过 IP 添加", "Add by IP", "Добавить по IP", "透過 IP 新增", "IP で追加", "IP로 추가", "Über IP hinzufügen", "Ajouter par IP", "Añadir por IP", "Adicionar por IP", "IP ile ekle", "הוספה לפי IP"}},
+  {"游戏模式", {"游戏模式", "Game mode", "Игровой режим", "遊戲模式", "ゲームモード", "게임 모드", "Spielmodus", "Mode jeu", "Modo de juego", "Modo de jogo", "Oyun modu", "מצב משחק"}},
+  {"退出游戏模式", {"退出游戏模式", "Exit game mode", "Выйти из игрового режима", "退出遊戲模式", "ゲームモードを終了", "게임 모드 종료", "Spielmodus beenden", "Quitter le mode jeu", "Salir del modo de juego", "Sair do modo de jogo", "Oyun modundan çık", "יציאה ממצב משחק"}},
 };
 
 struct NamedTranslation { const char* name; const char* literal; };
@@ -733,6 +735,8 @@ inline constexpr NamedTranslation kNamedTranslations[] = {
   {"exit_fullscreen", "退出全屏"},
   {"control_mouse", "控制鼠标"},
   {"release_mouse", "释放鼠标"},
+  {"game_mode", "游戏模式"},
+  {"exit_game_mode", "退出游戏模式"},
   {"audio_capture", "播放声音"},
   {"mute", "静音"},
   {"send_shortcut", "发送组合键"},
@@ -1293,6 +1297,8 @@ inline constexpr const char* kSlintLiterals[] = {
   X(exit_fullscreen) \
   X(control_mouse) \
   X(release_mouse) \
+  X(game_mode) \
+  X(exit_game_mode) \
   X(audio_capture) \
   X(mute) \
   X(send_shortcut) \

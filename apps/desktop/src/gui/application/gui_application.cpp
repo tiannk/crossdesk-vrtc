@@ -1030,6 +1030,151 @@ void DragWindow(WindowHandle& component, int phase, float mouse_x,
   state.last_local_y = mouse_y;
 }
 
+// --------------------------------------------------------------------------
+// Game mode. The local pointer is confined to the stream and every tick's
+// displacement is forwarded as a position-free packet, so the host injects
+// raw-like relative motion instead of teleporting a cursor. The remote
+// pointer therefore never leaves the remote screen.
+// --------------------------------------------------------------------------
+struct GamePointerArea {
+  bool valid = false;
+  float left = 0;    // Screen pixels, client-area origin included.
+  float top = 0;
+  float width = 0;
+  float height = 0;
+};
+
+#if (defined(__linux__) && !defined(__OHOS__))
+// One process-wide connection serves the per-tick pointer queries and warps.
+Display* GameX11Display() {
+  static Display* display = XOpenDisplay(nullptr);
+  return display;
+}
+#endif
+
+bool GameModePlatformSupported(const slint::Window& window) {
+#if defined(_WIN32)
+  (void)window;
+  return true;
+#elif (defined(__linux__) && !defined(__OHOS__))
+  // Wayland exposes neither global coordinates nor pointer confinement.
+  return !window.wayland_surface();
+#else
+  (void)window;
+  return false;
+#endif
+}
+
+// Map the Slint video area (logical units relative to the client area) to
+// physical screen pixels for the native pointer APIs.
+bool GamePointerScreenArea(const slint::Window& window, float logical_top,
+                           float logical_width, float logical_height,
+                           GamePointerArea* area) {
+  if (!area || !(logical_width > 0.0f) || !(logical_height > 0.0f)) return false;
+  const float scale = std::max(window.scale_factor(), 0.01f);
+#if defined(_WIN32)
+  const HWND hwnd = window.win32_hwnd();
+  if (!hwnd) return false;
+  POINT origin{0, 0};
+  if (!ClientToScreen(hwnd, &origin)) return false;
+  area->left = static_cast<float>(origin.x);
+  area->top = static_cast<float>(origin.y) + logical_top * scale;
+#elif (defined(__linux__) && !defined(__OHOS__))
+  if (window.wayland_surface()) return false;
+  // X11WindowMatches already relies on this equality for the same window.
+  const auto position = window.position();
+  area->left = static_cast<float>(position.x);
+  area->top = static_cast<float>(position.y) + logical_top * scale;
+#else
+  return false;
+#endif
+  area->width = logical_width * scale;
+  area->height = logical_height * scale;
+  area->valid = area->width >= 16.0f && area->height >= 16.0f;
+  return area->valid;
+}
+
+bool GameClipPointer(const slint::Window& window, const GamePointerArea& area) {
+#if defined(_WIN32)
+  RECT clip{};
+  clip.left = static_cast<LONG>(std::lround(area.left));
+  clip.top = static_cast<LONG>(std::lround(area.top));
+  clip.right = static_cast<LONG>(std::lround(area.left + area.width));
+  clip.bottom = static_cast<LONG>(std::lround(area.top + area.height));
+  if (clip.right <= clip.left || clip.bottom <= clip.top) return false;
+  return ClipCursor(&clip) != 0;
+#elif (defined(__linux__) && !defined(__OHOS__))
+  Display* display = GameX11Display();
+  if (!display || window.wayland_surface()) return false;
+  const auto active = X11GetActiveWindow(display);
+  if (!X11WindowMatches(display, active, window) ||
+      X11GetWindowProcessId(display, active) !=
+          static_cast<unsigned long>(getpid()))
+    return false;
+  // Confining the grab to the stream window keeps the pointer inside it.
+  const int result = XGrabPointer(display, active, False, 0, GrabModeAsync,
+                                  GrabModeAsync, active, None, CurrentTime);
+  XFlush(display);
+  return result == GrabSuccess;
+#else
+  (void)window;
+  (void)area;
+  return false;
+#endif
+}
+
+void GameReleasePointer() {
+#if defined(_WIN32)
+  ClipCursor(nullptr);
+#elif (defined(__linux__) && !defined(__OHOS__))
+  if (Display* display = GameX11Display()) {
+    XUngrabPointer(display, CurrentTime);
+    XFlush(display);
+  }
+#endif
+}
+
+bool GameReadPointer(float* x, float* y) {
+#if defined(_WIN32)
+  POINT point{};
+  if (!GetCursorPos(&point)) return false;
+  *x = static_cast<float>(point.x);
+  *y = static_cast<float>(point.y);
+  return true;
+#elif (defined(__linux__) && !defined(__OHOS__))
+  Display* display = GameX11Display();
+  if (!display) return false;
+  ::Window root = 0, child = 0;
+  int root_x = 0, root_y = 0, local_x = 0, local_y = 0;
+  unsigned int buttons = 0;
+  if (!XQueryPointer(display, DefaultRootWindow(display), &root, &child, &root_x,
+                     &root_y, &local_x, &local_y, &buttons))
+    return false;
+  *x = static_cast<float>(root_x);
+  *y = static_cast<float>(root_y);
+  return true;
+#else
+  return false;
+#endif
+}
+
+bool GameWarpPointer(float x, float y) {
+#if defined(_WIN32)
+  return SetCursorPos(static_cast<int>(std::lround(x)),
+                      static_cast<int>(std::lround(y))) != 0;
+#elif (defined(__linux__) && !defined(__OHOS__))
+  Display* display = GameX11Display();
+  if (!display) return false;
+  XWarpPointer(display, None, DefaultRootWindow(display), 0, 0, 0, 0,
+               static_cast<int>(std::lround(x)),
+               static_cast<int>(std::lround(y)));
+  XFlush(display);
+  return true;
+#else
+  return false;
+#endif
+}
+
 }  // namespace
 
 struct GuiApplication::StreamView {
@@ -2636,7 +2781,12 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     }
     props->control_mouse_ = !props->control_mouse_;
     props->enable_mouse_control_ = props->control_mouse_;
+    // Releasing the pointer cannot stay confined.
+    if (!props->control_mouse_ && props->game_mode_) SetGameMode(view, false);
     SetStreamKeyboardFocus(view, true);
+  });
+  stream->on_toggle_game_mode([this, &view] {
+    SetGameMode(view, !view.session->game_mode_);
   });
   stream->on_change_video_settings([&view](int quality, int frame_rate_index,
                                           int preference) {
@@ -3049,6 +3199,8 @@ void GuiApplication::Tick() {
 #else
   SyncStreamKeyboardFocus();
 #endif
+  // Runs after focus sync: losing the stream focus leaves game mode.
+  TickGameMode();
   devices_.UpdateInteractions();
   if (!ui_->gallery_control_id.empty()) keyboard_.SendHeartbeat(false);
   ShareLocalCursorState();
@@ -4170,6 +4322,124 @@ void GuiApplication::SyncStreamKeyboardFocus() {
   }
 }
 
+void GuiApplication::SetGameMode(StreamView& view, bool enabled) {
+  if (!ui_) return;
+  const auto& props = view.session;
+  if (enabled) {
+    bool supported = false;
+    {
+      std::lock_guard lock(props->remote_version_mutex_);
+      supported = props->remote_supports_relative_mouse_;
+    }
+    if (!supported || !GameModePlatformSupported(view.window->window()) ||
+        !view.Visible() || props->closing_ || !props->connection_established_ ||
+        props->connection_status_ != MiniRtcConnectionStatus::MiniRtcConnectionConnected ||
+        !props->control_mouse_)
+      return;
+    // One session owns the confined pointer at a time.
+    for (auto& [_, other] : ui_->streams) {
+      if (&other != &view && other.session->game_mode_) SetGameMode(other, false);
+    }
+    props->game_mode_ = true;
+    game_pointer_active_ = false;
+    SetStreamKeyboardFocus(view, true);
+  } else {
+    if (!props->game_mode_) return;
+    props->game_mode_ = false;
+    if (game_pointer_active_) {
+      GameReleasePointer();
+      game_pointer_active_ = false;
+    }
+  }
+  view.window->set_game_mode_enabled(props->game_mode_);
+}
+
+void GuiApplication::ToggleGameModeForControlledSession() {
+  auto* view = FindStreamView(controlled_remote_id_);
+  if (!view) return;
+  SetGameMode(*view, !view->session->game_mode_);
+}
+
+void GuiApplication::TickGameMode() {
+  if (!ui_) return;
+  StreamView* view = nullptr;
+  for (auto& [_, candidate] : ui_->streams) {
+    if (candidate.session->game_mode_) {
+      view = &candidate;
+      break;
+    }
+  }
+  if (!view) {
+    if (game_pointer_active_) {
+      GameReleasePointer();
+      game_pointer_active_ = false;
+    }
+    return;
+  }
+  auto& props = view->session;
+  const bool active = !ui_->releasing_input && focus_on_stream_window_ &&
+      controlled_remote_id_ == props->remote_id_ && props->control_mouse_ &&
+      view->Visible() && !props->closing_ &&
+      props->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected;
+  if (!active) {
+    SetGameMode(*view, false);
+    return;
+  }
+  GamePointerArea area;
+  if (!GamePointerScreenArea(
+          view->window->window(),
+          static_cast<float>(view->window->get_video_area_top()),
+          static_cast<float>(view->window->get_video_area_width()),
+          static_cast<float>(view->window->get_video_area_height()), &area))
+    return;
+  if (!game_pointer_active_) {
+    if (!GameClipPointer(view->window->window(), area)) return;
+    game_pointer_active_ = true;
+    game_pointer_center_x_ = area.left + area.width * 0.5f;
+    game_pointer_center_y_ = area.top + area.height * 0.5f;
+    GameWarpPointer(game_pointer_center_x_, game_pointer_center_y_);
+    game_pointer_last_x_ = game_pointer_center_x_;
+    game_pointer_last_y_ = game_pointer_center_y_;
+    return;
+  }
+  float pointer_x = 0.0f, pointer_y = 0.0f;
+  if (!GameReadPointer(&pointer_x, &pointer_y)) return;
+  const float dx = pointer_x - game_pointer_last_x_;
+  const float dy = pointer_y - game_pointer_last_y_;
+  // Recentre every tick so the confined pointer never approaches an edge.
+  GameWarpPointer(game_pointer_center_x_, game_pointer_center_y_);
+  game_pointer_last_x_ = game_pointer_center_x_;
+  game_pointer_last_y_ = game_pointer_center_y_;
+  // A warp can be applied one tick late. Such a sample is a stale baseline,
+  // not movement, so drop it instead of forwarding a jump to the host.
+  const float limit = std::max(area.width, area.height) * 0.35f;
+  if (std::abs(dx) > limit || std::abs(dy) > limit) return;
+  if (dx == 0.0f && dy == 0.0f) return;
+  int video_width = 0, video_height = 0;
+  {
+    std::lock_guard lock(props->video_frame_mutex_);
+    video_width = props->video_width_;
+    video_height = props->video_height_;
+  }
+  if (video_width <= 0 || video_height <= 0) return;
+  // Sweeping the whole local video area should sweep the whole remote screen.
+  const float step_x = static_cast<float>(video_width) / area.width;
+  const float step_y = static_cast<float>(video_height) / area.height;
+  RemoteAction action{};
+  action.type = ControlType::mouse;
+  action.m.flag = MouseFlag::move;
+  action.m.relative = true;
+  action.m.x = 0.0f;
+  action.m.y = 0.0f;
+  action.m.dx =
+      std::clamp(dx * step_x, -kMaxRelativeMouseDelta, kMaxRelativeMouseDelta);
+  action.m.dy =
+      std::clamp(dy * step_y, -kMaxRelativeMouseDelta, kMaxRelativeMouseDelta);
+  ui_->pointer_x = 0.0f;
+  ui_->pointer_y = 0.0f;
+  SendRemoteInput(action);
+}
+
 GuiApplication::StreamView* GuiApplication::FindStreamView(const std::string& id) {
   if (!ui_) return nullptr;
   auto it = ui_->streams.find(id);
@@ -4313,6 +4583,16 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
               ? localization::receiving_screen[localization_language_index_]
               : std::string{}));
   stream->set_mouse_control_enabled(props->control_mouse_);
+  {
+    bool relative_mouse_supported = false;
+    {
+      std::lock_guard lock(props->remote_version_mutex_);
+      relative_mouse_supported = props->remote_supports_relative_mouse_;
+    }
+    stream->set_game_mode_supported(
+        relative_mouse_supported && GameModePlatformSupported(stream->window()));
+    stream->set_game_mode_enabled(props->game_mode_);
+  }
   {
     std::lock_guard lock(props->privacy_status_mutex_);
     const auto& status = props->privacy_status_;
@@ -5732,16 +6012,28 @@ void GuiApplication::SendPointerInput(int button, int kind, float x, float y, bo
     return;
   }
   if (kind == 2 && !ui_->pressed_mouse_buttons.count(button)) return;
-  auto point = MapRemotePointer(*props, x, y);
-  if (!point) {
-    if (kind != 2) return;
+  // Game mode owns pointer placement through the relative motion stream;
+  // buttons are injected at the host's current position.
+  const bool relative = props->game_mode_;
+  if (kind == 3 && relative) return;
+  VideoPoint point{};
+  if (relative) {
     point = VideoPoint{ui_->pointer_x, ui_->pointer_y};
+  } else {
+    const auto mapped = MapRemotePointer(*props, x, y);
+    if (!mapped) {
+      if (kind != 2) return;
+      point = VideoPoint{ui_->pointer_x, ui_->pointer_y};
+    } else {
+      point = *mapped;
+    }
   }
 
   RemoteAction action{};
   action.type = ControlType::mouse;
-  action.m.x = point->x;
-  action.m.y = point->y;
+  action.m.relative = relative;
+  action.m.x = point.x;
+  action.m.y = point.y;
   // Slint enum order: Cancel=0, Down=1, Up=2, Move=3 and
   // Other=0, Left=1, Right=2, Middle=3.
   if (kind == 3) {
@@ -5773,8 +6065,8 @@ void GuiApplication::SendPointerInput(int button, int kind, float x, float y, bo
     ui_->pressed_mouse_buttons.insert(button);
   }
   if (kind == 2) ui_->pressed_mouse_buttons.erase(button);
-  ui_->pointer_x = point->x;
-  ui_->pointer_y = point->y;
+  ui_->pointer_x = point.x;
+  ui_->pointer_y = point.y;
   SendRemoteInput(action);
 }
 
@@ -5784,20 +6076,27 @@ void GuiApplication::SendScrollInput(float delta_x, float delta_y, float x,
   if (!props || !props->peer_ || !props->control_mouse_) {
     return;
   }
-  const auto point = MapRemotePointer(*props, x, y);
-  if (!point) {
-    return;
-  }
   RemoteAction action{};
   action.type = ControlType::mouse;
-  action.m.x = point->x;
-  action.m.y = point->y;
+  if (props->game_mode_) {
+    // Wheel events apply at the host's current position in game mode.
+    action.m.relative = true;
+    action.m.x = ui_->pointer_x;
+    action.m.y = ui_->pointer_y;
+  } else {
+    const auto point = MapRemotePointer(*props, x, y);
+    if (!point) {
+      return;
+    }
+    action.m.x = point->x;
+    action.m.y = point->y;
+    ui_->pointer_x = point->x;
+    ui_->pointer_y = point->y;
+  }
   const bool vertical = std::abs(delta_y) >= std::abs(delta_x);
   const float delta = vertical ? delta_y : delta_x;
   action.m.flag =
       vertical ? MouseFlag::wheel_vertical : MouseFlag::wheel_horizontal;
-  ui_->pointer_x = point->x;
-  ui_->pointer_y = point->y;
   SyncPointerShift(shift);
   SendRemoteInput(action, delta);
 }
@@ -6007,9 +6306,14 @@ void GuiApplication::ReleasePressedInput(bool preserve_local_ui) {
   }
   ResetPointerMotion();
   keyboard_.ForceReleasePressedKeys();
+  // Game mode releases are position-free as well: the host keeps its cursor.
+  bool relative = false;
+  if (auto props = FindRemoteSession(controlled_remote_id_))
+    relative = props->game_mode_;
   for (int button : ui_->pressed_mouse_buttons) {
     RemoteAction action{};
     action.type = ControlType::mouse;
+    action.m.relative = relative;
     action.m.x = ui_->pointer_x;
     action.m.y = ui_->pointer_y;
     action.m.flag = button == 1   ? MouseFlag::left_up
@@ -6027,10 +6331,24 @@ void GuiApplication::ReleasePressedInput(bool preserve_local_ui) {
 void GuiApplication::ReleaseControl(bool preserve_local_ui) {
   if (ui_->releasing_input) return;
   ui_->releasing_input = true;
+  // A confined pointer must always be handed back before control is dropped.
+  if (game_pointer_active_) {
+    GameReleasePointer();
+    game_pointer_active_ = false;
+  }
+  // Keep the flag until the releases are sent, so they stay position-free.
+  const auto game_mode_target = FindRemoteSession(controlled_remote_id_);
+  const bool leaving_game_mode =
+      game_mode_target && game_mode_target->game_mode_;
   focus_on_stream_window_ = false;
   const auto gallery_target = ui_->gallery_control_id;
   devices_.StopKeyboardCapturer();
   ReleasePressedInput(preserve_local_ui);
+  if (leaving_game_mode) {
+    game_mode_target->game_mode_ = false;
+    if (auto* view = FindStreamView(game_mode_target->remote_id_))
+      view->window->set_game_mode_enabled(false);
+  }
   gallery_group_control_id_.clear();
   ui_->wall->set_gallery_group_controlling(false);
   ui_->wall->set_gallery_remote_cursor_shape(
@@ -7613,6 +7931,9 @@ void GuiApplication::SyncGallery() {
 }
 
 void GuiApplication::Cleanup() {
+  // Never leave the system pointer confined to a window that is going away.
+  GameReleasePointer();
+  game_pointer_active_ = false;
   // Deactivate queued presentation work before sessions/renderers are released.
   // This covers every platform: the wakeup may be invoked from a decoder thread
   // that outlives the window.

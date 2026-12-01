@@ -156,6 +156,9 @@ struct RemoteSession {
   bool mouse_controller_is_started_ = false;
   bool audio_capture_button_pressed_ = true;
   bool control_mouse_ = true;
+  // UI thread. Game mode confines the local pointer to the stream window and
+  // forwards relative motion so the remote host receives raw-like movement.
+  bool game_mode_ = false;
   bool streaming_ = false;
   bool p2p_mode_ = true;
   bool remember_password_ = false;
@@ -195,6 +198,8 @@ struct RemoteSession {
   bool remote_host_info_received_ = false;
   std::string remote_app_version_;
   HostPlatform remote_platform_ = HostPlatform::Unknown;
+  // Advertised by the host; game mode needs relative pointer injection there.
+  bool remote_supports_relative_mouse_ = false;
   // Retain history metadata after disconnect resets the live capabilities.
   HostPlatform recent_platform_ = HostPlatform::Unknown;
   bool remote_update_dismissed_ = false;
