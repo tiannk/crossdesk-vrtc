@@ -149,12 +149,14 @@ try {
   // dependency bundle; see source/apps/cli/docs/source-provenance.md.
   // Keep desktop build definitions for Xmake's initial option discovery;
   // desktop application sources and resources are intentionally not bundled.
+  // A checkout may vendor its dependencies instead of using submodules, in
+  // which case there is no .gitmodules to bundle; skip entries that are absent.
   for (const entry of ['apps/cli', 'apps/desktop/xmake',
                        'libs/controller/include',
                        'libs/controller/src', 'libs/terminal', 'libs/wire/include',
                        'libs/wire/src', 'deps/submodules/minirtc',
                        'deps/submodules/xmake.lua', 'deps/thirdparty', 'xmake.lua',
-                       'LICENSE', '.gitmodules'])
+                       'LICENSE', '.gitmodules'].filter((entry) => fs.existsSync(path.join(root, entry))))
     copy(entry, path.join(native, 'source', entry));
   json(path.join(native, 'build-info.json'), { version, ...info });
   fs.writeFileSync(path.join(native, 'README.md'), `# ${platform.packageName}\n\nNative ${target} dependency for [${project.name}](https://www.npmjs.com/package/${project.name}) ${version}, published under the ${platform.packageName.split('/')[0]} scope.\n\nInstall the cross-platform entry package with \`npm install -g ${project.name}\` or run \`npx ${project.name} doctor --json\`. This platform package contains the native binary and does not register a shell command.\n\nSource repository: [CrossDesk](${project.repository.url.replace(/^git\+/, '').replace(/\.git$/, '')}). Report problems at ${project.bugs.url}.\n\nRuntime requirements and linked libraries: [build-info.json](build-info.json).\n\nController and MiniRTC sources are included in source/. From source/, configure with xmake f -y --CROSSDESK_BUILD_DESKTOP=n --CROSSDESK_BUILD_CLI=y --USE_CUDA=n -m release, then run xmake build crossdesk-cli. External dependency notices and corresponding sources must accompany the product release; see source/apps/cli/docs/source-provenance.md.\n`);
