@@ -230,9 +230,9 @@ Version: $DEB_VERSION
 Architecture: $DEBIAN_ARCH
 Maintainer: $MAINTAINER
 Description: $description
-Depends: libc6 (>= 2.31), libstdc++6 (>= 10), libx11-6, libxext6,
+Depends: libc6 (>= 2.31), libstdc++6 (>= 10), libatomic1, libx11-6, libxext6,
  libxrender1, libxft2, libfribidi0, libxrandr2, libxfixes3, libxcursor1, libxi6, libxcb1, libxcb-randr0,
- libxcb-xtest0, libxcb-xinerama0, libxcb-shape0, libxcb-xkb1,
+ libxcb-xtest0, libxcb-xinerama0, libxcb-shape0, libxcb-xkb1, libxkbcommon0, libxkbcommon-x11-0, libx11-xcb1, libxinerama1, libwayland-client0, libwayland-egl1, libegl1,
  libxcb-xfixes0, libxv1, libxtst6, $ALSA_RUNTIME_DEP, libsndio7.0,
  libxcb-shm0, libpulse0, libdrm2, libdbus-1-3, libgl1,
  fuse3 (>= 3.2) | fuse (>= 2.9)$extra_depends
