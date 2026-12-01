@@ -525,6 +525,8 @@ jobs:
     concurrency:
       group: publish-release-metadata
       cancel-in-progress: false
+    env:
+      SERVER_HOST: ${{ secrets.SERVER_HOST }}
 
     steps:
       - name: Checkout repository
@@ -620,7 +622,10 @@ jobs:
           generate_release_notes: false
           body_path: ${{ runner.temp }}/release-notes.md
 
+      # Mirroring to an extra web host is optional; a repository without
+      # deployment secrets still publishes the GitHub Release above.
       - name: Upload artifacts to server
+        if: env.SERVER_HOST != ''
         uses: burnett01/rsync-deployments@5.2
         with:
           switches: -avzr --progress
@@ -647,6 +652,7 @@ jobs:
             --notes "${RUNNER_TEMP}/release-notes.md"
 
       - name: Upload version.json to server
+        if: env.SERVER_HOST != ''
         uses: burnett01/rsync-deployments@5.2
         with:
           switches: -avzr
