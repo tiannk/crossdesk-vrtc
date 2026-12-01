@@ -31,6 +31,9 @@
 #endif
 
 struct SDL_AudioStream;
+// Declared by <minirtc.h>; only the pointer is used here, so the header does
+// not have to pull the whole C API into every platform translation unit.
+struct MiniRtcNativeVideoFrame;
 
 namespace crossdesk {
 

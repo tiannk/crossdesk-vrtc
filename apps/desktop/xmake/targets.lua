@@ -553,6 +553,10 @@ function setup_targets()
         add_includedirs("apps/desktop/src/rtc", {public = true})
         add_includedirs("apps/desktop/third_party/volcengine-rtc/include")
         if is_os("windows") then
+            -- The SDK headers select their export macro with `#ifdef WIN32`, while
+            -- MSVC only defines `_WIN32`. Without this the headers expand
+            -- `__attribute__((visibility(...)))`, which MSVC rejects.
+            add_defines("WIN32")
             add_linkdirs("apps/desktop/third_party/volcengine-rtc/lib/x64", {public = true})
             add_links("VolcEngineRTC", {public = true})
         elseif is_os("linux") then
