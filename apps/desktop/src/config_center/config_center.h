@@ -155,7 +155,9 @@ class ConfigCenter {
   static constexpr bool kDefaultDisableReceiverPaddingProbing = true;
   bool disable_receiver_padding_probing_ = kDefaultDisableReceiverPaddingProbing;
   std::string signal_server_host_ = "";
-  std::string signal_server_host_default_ = "api.crossdesk.cn";
+  // Self-hosted services this build ships configured against, so a fresh
+  // install connects without entering a server or creating an account.
+  std::string signal_server_host_default_ = "47.87.64.220";
   int signal_server_port_ = 0;
   int server_port_default_ = 9099;
   bool enable_self_hosted_ = false;
