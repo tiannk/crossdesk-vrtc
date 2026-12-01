@@ -1532,6 +1532,9 @@ int GuiApplication::Run(bool login_launch) {
 #endif
   InitializeModules();
   update_checker_ = std::make_unique<UpdateChecker>(CROSSDESK_VERSION);
+  // Releases for this distribution are published here, not upstream, so the
+  // public release feed is never consulted and no update prompt is raised.
+  update_checker_->Stop();
 #if CROSSDESK_HAS_UPDATER
   updater_ = std::make_unique<updater::Controller>(path_manager_->GetCachePath());
 #endif
@@ -1684,9 +1687,9 @@ void GuiApplication::InitializeUi() {
 #if _WIN32
   ui_->session_end.Start();
 #endif
-  const auto last_presented = config_center_->GetLastPresentedRelease();
-  ui_->main->set_release_welcome_pending(
-      last_presented.empty() || IsNewerVersion(last_presented, CROSSDESK_VERSION));
+  // This build is distributed from its own host and does not follow the
+  // upstream release feed, so the "what's new" welcome dialog is never queued.
+  ui_->main->set_release_welcome_pending(false);
 #if defined(__APPLE__)
   ui_->video_scheduler.Start([this](double queued_ms) {
     for (auto& [_, view] : ui_->streams)
@@ -4552,13 +4555,9 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
     std::lock_guard lock(props->remote_version_mutex_);
     remote_platform = props->remote_platform_;
-    // Wait for host_info: a version still in transit is not a legacy peer.
-    if (props->remote_host_info_received_ && !props->remote_update_dismissed_) {
-      remote_update_available = props->remote_app_version_.empty() ||
-          (update_checker_->latest() &&
-           AvailableAppUpdate(props->remote_app_version_,
-                              *update_checker_->latest()).has_value());
-    }
+    // The remote-update hint is derived from the upstream release feed, which
+    // says nothing about this self-hosted build, so it is never shown.
+    (void)props->remote_host_info_received_;
   }
   stream->set_remote_update_visible(remote_update_available);
   stream->set_secure_attention_supported(remote_platform == HostPlatform::Windows);

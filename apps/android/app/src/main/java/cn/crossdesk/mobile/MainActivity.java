@@ -143,7 +143,9 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         preferences=getSharedPreferences("settings",MODE_PRIVATE);host=preferences.getString("host",MobileServices.SIGNAL_HOST);port=preferences.getInt("port",MobileServices.SIGNAL_PORT);
         recentPresence.sender=ids->{if(signaling!=null&&!signaling.isClosed())signaling.presenceRequest(ids);};
         recentPresence.changed=this::renderRecentConnections;
-        remoteVersionCheck=new RemoteVersionCheck(this::showRemoteUpdate);
+        // Self-hosted peers are not tracked by the upstream release feed, so the
+        // "upgrade the controlled device" dialog is never raised.
+        remoteVersionCheck=new RemoteVersionCheck(()->{});
         appUpdates=new AppUpdateChecker(applicationVersion(),this::renderAppUpdates);
         previews=RemotePreviewStore.get(this);previews.addListener(previewChanged);previews.enforceConsent();
         announcementInbox=new AnnouncementInbox(new java.io.File(getNoBackupFilesDir(),"AnnouncementReads"));
@@ -619,7 +621,6 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         pendingPassword="";remoteClipboard="";hostPlatform="";displays=new JSONArray();ready=false;video=null;controls=null;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if(closeWindow){finish();return;}
         home(reason);
-        appUpdates.checkNow();
     }
     private void settings(){
         LinearLayout content=formPage("settings",L10n.tr("设置"),()->home(""));
@@ -748,8 +749,9 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     View updateDot(){View dot=new View(this);dot.setBackground(ui.background(RED,4));dot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);return dot;}
     boolean hasNetworkConsent(){return preferences.getBoolean("networkConsent",false);}
     void checkAppUpdates(){
-        if(hasNetworkConsent())appUpdates.checkNow();
-        else consent(appUpdates::checkNow);
+        // Only an explicit request checks for updates; visiting a page does not.
+        if(hasNetworkConsent()){appUpdates.setEnabled(true);appUpdates.checkNow();}
+        else consent(()->{appUpdates.setEnabled(true);appUpdates.checkNow();});
     }
     private void renderAppUpdates(){
         boolean available=appUpdates.updateAvailable();
@@ -1241,7 +1243,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     @Override protected void onResume(){super.onResume();verifySignaling();privacyChanged();if(!isInPictureInPictureMode())enteredPictureInPicture=false;setPictureInPictureUi(isInPictureInPictureMode());updatePictureInPicture();if(ready&&!canUsePictureInPicture())prepareBackgroundSession(true);if(backgroundSession!=null)requestBackgroundNotifications();}
     // onStart marks a new visit; focus/resume callbacks must not reopen a refused notice.
     @Override protected void onPause(){releaseKeys();if(controls!=null)controls.cancelMouseInput();if(video!=null)video.releaseMouse();super.onPause();}
-    @Override protected void onStart(){super.onStart();foreground=true;restoreBackgroundSession();appUpdates.setEnabled(preferences.getBoolean("networkConsent",false));if(!preferences.getBoolean("networkConsent",false))consent(this::renderSignaling);ensureSignaling();showConnectionMessage();}
+    @Override protected void onStart(){super.onStart();foreground=true;restoreBackgroundSession();if(!preferences.getBoolean("networkConsent",false))consent(this::renderSignaling);ensureSignaling();showConnectionMessage();}
     @Override protected void onStop(){dismissPrivacyUnlockDialog();if(controls!=null)controls.closeKeyboard();foreground=false;appUpdates.setEnabled(false);if(privacyDialog!=null)privacyDialog.dismiss();pageHost.finish();
         if(connectionDialog!=null)connectionDialog.dismiss();
         // Closing native PiP is an explicit end, not a request for invisible
